@@ -3842,38 +3842,19 @@ function homePage(featured: any[], recent: any[], settings: Record<string, strin
   <!-- HERO SECTION: Hospitality & Property Management -->
   <section class="hero-home-section" style="background:var(--forest); position:relative; overflow:hidden; min-height:560px; display:flex; align-items:center;">
     <img src="${escHtml(heroBg)}" alt="Purecrest Hospitality and Property Management" style="position:absolute; inset:0; width:100%; height:100%; object-fit:cover; object-position:center;" onerror="this.src='/assets/images/hero_purecrest_hospitality_1795928124148.jpg'" />
-    <div style="position:absolute; inset:0; background:linear-gradient(100deg, rgba(5,28,18,0.95) 0%, rgba(5,28,18,0.84) 55%, rgba(11,31,58,0.68) 100%);"></div>
+    <div style="position:absolute; inset:0; background:linear-gradient(100deg, rgba(5,28,18,0.93) 0%, rgba(5,28,18,0.76) 52%, rgba(11,31,58,0.42) 100%);"></div>
 
-    <div class="max-w-7xl mx-auto px-6 w-full hero-home-inner" style="position:relative; z-index:2; padding-top:84px; padding-bottom:90px;">
-      <div class="grid grid-cols-1 lg:grid-cols-12 gap-12 items-center">
-        <div class="lg:col-span-8">
-          <h1 style="font-family:'DM Serif Display',serif; font-size:clamp(2.45rem,5vw,4.2rem); line-height:1.06; color:#fff; margin-bottom:22px; font-weight:400; text-wrap:balance; max-width:740px;">
-            ${heroTitleHtml}
-          </h1>
-          <p style="font-family:'Plus Jakarta Sans',sans-serif; font-size:1.03rem; line-height:1.78; color:rgba(255,255,255,0.82); margin-bottom:34px; max-width:580px;">
-            ${heroSubtitle}
-          </p>
-          <div style="display:flex; gap:14px; flex-wrap:wrap; align-items:center;">
-            <a href="${heroCta1Url}" class="btn-primary whitespace-nowrap shrink-0">${heroCta1Text} <i class="fas fa-arrow-right" style="font-size:0.75rem;"></i></a>
-            <a href="${heroCta2Url}" class="btn-outline whitespace-nowrap shrink-0">${heroCta2Text}</a>
-          </div>
-        </div>
-
-        <div class="lg:col-span-4 hidden lg:block">
-          <div style="background:rgba(5,28,18,0.72); backdrop-filter:blur(12px); border:1px solid rgba(201,168,76,0.28); border-radius:14px; padding:28px 26px; color:#fff;">
-            <p style="font-family:'Plus Jakarta Sans',sans-serif; font-size:0.7rem; font-weight:700; letter-spacing:0.16em; text-transform:uppercase; color:var(--gold); margin-bottom:16px;">Core Practice Areas</p>
-            <div style="display:flex; flex-direction:column; gap:16px;">
-              ${[
-                { title: 'Hotel & Short-Let Operations', desc: 'Full-service daily operations, staffing, and revenue management.' },
-                { title: 'Property Sales & Leasing', desc: 'Verified residential, commercial, and land brokerage.' },
-                { title: 'OTA Channel Optimization', desc: 'Higher visibility across Airbnb, Booking.com & Expedia.' },
-              ].map((item, idx) => `
-              <div style="${idx > 0 ? 'padding-top:14px; border-top:1px solid rgba(255,255,255,0.1);' : ''}">
-                <p style="font-family:'Plus Jakarta Sans',sans-serif; font-size:0.84rem; font-weight:700; color:#fff; margin:0 0 3px;">${item.title}</p>
-                <p style="font-family:'Plus Jakarta Sans',sans-serif; font-size:0.78rem; color:rgba(255,255,255,0.68); margin:0; line-height:1.5;">${item.desc}</p>
-              </div>`).join('')}
-            </div>
-          </div>
+    <div class="max-w-7xl mx-auto px-6 w-full hero-home-inner" style="position:relative; z-index:2; padding-top:88px; padding-bottom:94px;">
+      <div style="max-width:740px;">
+        <h1 style="font-family:'DM Serif Display',serif; font-size:clamp(2.45rem,5vw,4.2rem); line-height:1.06; color:#fff; margin-bottom:22px; font-weight:400; text-wrap:balance; max-width:740px;">
+          ${heroTitleHtml}
+        </h1>
+        <p style="font-family:'Plus Jakarta Sans',sans-serif; font-size:1.03rem; line-height:1.78; color:rgba(255,255,255,0.85); margin-bottom:34px; max-width:580px;">
+          ${heroSubtitle}
+        </p>
+        <div style="display:flex; gap:14px; flex-wrap:wrap; align-items:center;">
+          <a href="${heroCta1Url}" class="btn-primary whitespace-nowrap shrink-0">${heroCta1Text} <i class="fas fa-arrow-right" style="font-size:0.75rem;"></i></a>
+          <a href="${heroCta2Url}" class="btn-outline whitespace-nowrap shrink-0">${heroCta2Text}</a>
         </div>
       </div>
     </div>
