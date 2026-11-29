@@ -49,7 +49,41 @@ async function getSiteSettings(db: D1Database): Promise<Record<string, string>> 
     const result = await db.prepare(`SELECT key, value FROM site_settings`).all()
     const settings: Record<string, string> = {}
     for (const row of (result.results || []) as any[]) {
-      settings[row.key] = row.value || ''
+      let val = row.value || ''
+      if (val) {
+        val = val
+          .replace(/,?\s*and investment advisory/gi, '')
+          .replace(/,?\s*or investment advisory/gi, '')
+          .replace(/real estate investment advisory/gi, 'real estate services')
+          .replace(/investment advisory/gi, 'property management')
+          .replace(/funding opportunities/gi, 'property solutions')
+          .replace(/,?\s*and business advisory/gi, ', and hospitality technology')
+          .replace(/Property Sales, Leasing\s*\n\s*& Advisory/gi, 'Property Sales, Leasing\n& Management')
+          .replace(/with expert advisory at every step/gi, 'with trusted service at every step')
+          .replace(/,\s*and advisory\b/gi, ', and hospitality software')
+      }
+      settings[row.key] = val
+    }
+    if (settings.pms_banner_image === '/assets/aistudio/3C945DE4-8BB6-448E-8828-635AEAEE8958_d7ecfef0.png') {
+      settings.pms_banner_image = '/assets/aistudio/765A8E25-3D1A-49A2-A568-AFBDD34B88E0_82913bb1.png'
+    }
+    if (settings.pms_banner_badge === 'PURECREST HOTEL PMS') {
+      settings.pms_banner_badge = 'PURECREST PMS'
+    }
+    if (settings.pms_banner_title === 'Get Your Hotel Property Management System') {
+      settings.pms_banner_title = 'Manage Your Property with Ease — Get Purecrest PMS'
+    }
+    if (settings.pms_banner_cta_text === 'Launch Hotel PMS at pchpms.com') {
+      settings.pms_banner_cta_text = 'Request PMS Demo'
+    }
+    if (settings.pms_banner_cta_url === 'https://pchpms.com') {
+      settings.pms_banner_cta_url = '/pms-demo'
+    }
+    if (settings.pms_banner_secondary_text === 'Request a Guided Demo') {
+      settings.pms_banner_secondary_text = 'Contact Us'
+    }
+    if (settings.pms_banner_secondary_url === '/contact?service=hospitality-software') {
+      settings.pms_banner_secondary_url = '/contact?service=pms'
     }
     return settings
   } catch {
@@ -468,6 +502,54 @@ app.get('/technology', async (c) => {
   const db = c.env.DB
   const settings = await getSiteSettings(db)
   return c.html(technologyPage(settings))
+})
+
+// ========== PURECREST PMS DEMO PAGE & API ==========
+app.get('/pms-demo', async (c) => {
+  const settings = await getSiteSettings(c.env.DB)
+  return c.html(pmsDemoPage(settings))
+})
+app.get('/get-purecrest-pms', (c) => c.redirect('/pms-demo', 301))
+
+app.post('/api/pms-demo', async (c) => {
+  const db = c.env.DB
+  try {
+    const body = await c.req.json() as any
+    const fullName = String(body.full_name || '').trim()
+    const phone = String(body.phone || '').trim()
+    const email = String(body.email || '').trim()
+    const propertyName = String(body.property_name || '').trim()
+    const propertyType = String(body.property_type || '').trim()
+    const propertySize = String(body.property_size || '').trim()
+    const exactRooms = String(body.exact_rooms || '').trim()
+    const location = String(body.location || '').trim()
+    const currentSetup = String(body.current_setup || '').trim()
+    const demoFormat = String(body.demo_format || '').trim()
+    const notes = String(body.notes || '').trim()
+
+    if (!fullName || !phone || !propertyName || !propertySize || !location) {
+      return c.json({ success: false, error: 'Please provide your name, phone number, property name, property size, and location.' }, 400)
+    }
+
+    const detailedMessage = [
+      'PURECREST PMS DEMO REQUEST',
+      `Property / Business Name: ${propertyName}`,
+      `Property Type: ${propertyType || 'Not specified'}`,
+      `Property Size: ${propertySize}${exactRooms ? ' (' + exactRooms + ' rooms/units)' : ''}`,
+      `Location: ${location}`,
+      `Current Operations Setup: ${currentSetup || 'Not specified'}`,
+      `Preferred Demo Format: ${demoFormat || 'Live Video Walkthrough'}`,
+      notes ? `Additional Requirements: ${notes}` : '',
+    ].filter(Boolean).join('\n')
+
+    await db.prepare(
+      `INSERT INTO inquiries (property_id, property_listing_id, full_name, phone, email, message, inquiry_type) VALUES (?,?,?,?,?,?,?)`
+    ).bind(null, 'PURECREST-PMS', fullName, phone, email, detailedMessage, 'pms_demo').run()
+
+    return c.json({ success: true })
+  } catch (e: any) {
+    return c.json({ success: false, error: 'Failed to submit PMS demo request. Please try again.' }, 500)
+  }
 })
 
 // ========== PROJECTS PAGE ==========
@@ -3452,7 +3534,7 @@ function layout(title: string, content: string, extraHead: string = '', settings
   const waUrl = settings.whatsapp_url || '#'
   const footerTagline = settings.footer_tagline || 'Purecrest is a diversified company delivering world-class hospitality and real estate solutions across Nigeria.'
 
-  const metaDescription = seo.description || "Purecrest — Nigeria's leading hospitality management, OTA listing optimization, and real estate solutions provider. Hotel management, short-let operations, virtual support, property sales and investment advisory across Nigeria."
+  const metaDescription = seo.description || "Purecrest — Nigeria's leading hospitality management, OTA listing optimization, hotel software, and real estate solutions provider. Hotel management, short-let operations, virtual support, and property services across Nigeria."
   const metaKeywords = seo.keywords || 'hospitality management Nigeria, OTA listing optimization, Airbnb management Nigeria, Booking.com listing management, short let management Nigeria, hospitality virtual support, property management Nigeria, hotel management Africa, serviced apartments Nigeria, real estate Abuja, vacation rental management, Purecrest, buy property Nigeria, rent apartment Nigeria, Airbnb optimization Nigeria, revenue management hospitality, real estate solutions, hospitality solutions Nigeria'
   const canonicalUrl = `https://www.purecrest.ng${seo.path || '/'}`
 
@@ -3812,6 +3894,7 @@ ${content}
             ...(getPublicSectionToggles(settings).showShortlets ? [['Serviced Apartments','/shortlets']] : []),
             ['Property Development','/property'],
             ['Real Estate Sales & Leasing','/property'],
+            ['Purecrest PMS Demo','/pms-demo'],
             ['Technology Solutions','/technology'],
           ].map(([label,href])=>`<li style="margin-bottom:10px;"><a href="${href}" style="color:#8a9688;font-size:0.875rem;font-family:'Plus Jakarta Sans',sans-serif;text-decoration:none;transition:color 0.2s;" onmouseover="this.style.color='var(--gold)'" onmouseout="this.style.color='#8a9688'">${label}</a></li>`).join('')}
         </ul>
@@ -3943,7 +4026,7 @@ function homePage(featured: any[], recent: any[], settings: Record<string, strin
     !rawHeroTitle || rawHeroTitle.replace(/\s+/g, ' ').includes('Find Your Premium Property') ? 'Hospitality & Property\nManagement' : rawHeroTitle,
     'Hospitality & Property\nManagement'
   )
-  const heroSubtitle = escHtml((settings.hero_subtitle && settings.hero_subtitle.trim()) || 'Purecrest delivers premier hotel & short-let management, property sales, leasing, and advisory across Nigeria — helping property owners maximize returns and guests enjoy exceptional stays.')
+  const heroSubtitle = escHtml((settings.hero_subtitle && settings.hero_subtitle.trim()) || 'Purecrest delivers premier hotel & short-let management, property sales, leasing, and hospitality software across Nigeria — helping property owners maximize returns and guests enjoy exceptional stays.')
   const heroBg = settings.hero_bg_image && settings.hero_bg_image !== '/static/hero-bg.jpg' && !settings.hero_bg_image.startsWith('/src/')
     ? settings.hero_bg_image
     : '/assets/images/hero_purecrest_hospitality_1795928124148.jpg'
@@ -4365,6 +4448,50 @@ function homePage(featured: any[], recent: any[], settings: Record<string, strin
     @media (max-width:900px) { .manage-grid { grid-template-columns:1fr !important; gap:32px !important; } }
   </style>
 
+  <!-- MANAGE YOUR PROPERTY WITH EASE — GET PURECREST PMS -->
+  <section id="purecrest-pms" style="background:linear-gradient(135deg, #071426 0%, #0B1F3A 55%, #051C12 100%); padding:82px 0; position:relative; overflow:hidden; border-top:1px solid rgba(201,168,76,0.22); border-bottom:1px solid rgba(201,168,76,0.22);">
+    <div class="max-w-7xl mx-auto px-6">
+      <div class="grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-12 items-center">
+        <div class="lg:col-span-6">
+          <p style="font-family:'Plus Jakarta Sans',sans-serif; font-size:0.72rem; font-weight:700; letter-spacing:0.18em; text-transform:uppercase; color:var(--gold); margin-bottom:12px;">
+            Purecrest PMS
+          </p>
+          <h2 style="font-family:'DM Serif Display',serif; font-size:clamp(2rem,3.8vw,3rem); line-height:1.1; color:#fff; margin:0 0 18px; font-weight:400; text-wrap:balance;">
+            Manage Your Property with Ease
+          </h2>
+          <p style="font-family:'Plus Jakarta Sans',sans-serif; font-size:0.96rem; line-height:1.8; color:rgba(255,255,255,0.8); margin:0 0 26px; max-width:560px;">
+            Get Purecrest PMS — our cloud property management system designed for hotels, serviced apartments, and short-let operators. Handle reservations, check-ins, room availability, housekeeping, POS billing, and revenue reports from one clean dashboard.
+          </p>
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 mb-8">
+            ${[
+              ['fa-calendar-check', 'Live Reservation Calendar & Front Desk'],
+              ['fa-bed', 'Room Status & Housekeeping Sync'],
+              ['fa-receipt', 'Automated Folios, POS & Billing'],
+              ['fa-chart-line', 'Real-Time Revenue & Occupancy Reports'],
+            ].map(([ic, txt]) => `
+            <div class="flex items-center gap-2.5 text-xs text-white/90">
+              <span class="w-7 h-7 rounded-md bg-[#C9A84C]/18 border border-[#C9A84C]/35 text-[#C9A84C] flex items-center justify-center flex-shrink-0"><i class="fas ${ic}"></i></span>
+              <span>${txt}</span>
+            </div>`).join('')}
+          </div>
+          <div class="flex flex-wrap items-center gap-3.5">
+            <a href="/pms-demo" class="btn-primary whitespace-nowrap shrink-0">
+              Get Purecrest PMS — Request Demo <i class="fas fa-arrow-right text-xs"></i>
+            </a>
+            <a href="/contact?service=pms" class="btn-outline whitespace-nowrap shrink-0">
+              Contact Us
+            </a>
+          </div>
+        </div>
+        <div class="lg:col-span-6">
+          <div class="rounded-2xl overflow-hidden border border-[#C9A84C]/30 bg-[#09182E] shadow-2xl">
+            <img src="/assets/aistudio/765A8E25-3D1A-49A2-A568-AFBDD34B88E0_82913bb1.png" alt="Purecrest PMS Hotel &amp; Property Management Dashboard" class="w-full h-auto block" />
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
   <!-- OTA LISTING OPTIMIZATION SHOWCASE (WITH OTA PLATFORM ICONS) -->
   <section style="background:linear-gradient(135deg, #051C12 0%, #092619 55%, #0B1F3A 100%); padding:78px 0; position:relative; overflow:hidden; border-top:1px solid rgba(201,168,76,0.22); border-bottom:1px solid rgba(201,168,76,0.22);">
     <div class="max-w-7xl mx-auto px-6">
@@ -4469,7 +4596,7 @@ function homePage(featured: any[], recent: any[], settings: Record<string, strin
             Let Us Help You Find Your Next Property
           </h2>
           <p style="font-family:'Plus Jakarta Sans',sans-serif; font-size:0.95rem; line-height:1.8; color:#555; margin-bottom:28px;">
-            Tell our property advisory team what you are looking for — whether a residence to buy, a corporate lease, verified investment land, or an executive shortlet in Lagos, Abuja, or Port Harcourt.
+            Tell our property team what you are looking for — whether a residence to buy, a corporate lease, verified land, or an executive shortlet in Lagos, Abuja, or Port Harcourt.
           </p>
           <div class="space-y-4 border-t border-gray-100 pt-6">
             ${[
@@ -4485,11 +4612,6 @@ function homePage(featured: any[], recent: any[], settings: Record<string, strin
               </div>
             </div>`).join('')}
           </div>
-          <div class="mt-6">
-            <a href="/find-my-home" class="text-xs font-bold text-[#051C12] hover:text-[#A8883A] inline-flex items-center gap-1.5" style="text-decoration:none;">
-              Prefer the detailed property brief form? Open full form <i class="fas fa-arrow-right text-[10px]"></i>
-            </a>
-          </div>
         </div>
 
         <div class="lg:col-span-7">
@@ -4502,7 +4624,7 @@ function homePage(featured: any[], recent: any[], settings: Record<string, strin
                     <option value="buy">Buy a Property</option>
                     <option value="rent">Rent / Lease</option>
                     <option value="short-let">Book Short-Let / Serviced Apt</option>
-                    <option value="land">Acquire Investment Land</option>
+                    <option value="land">Acquire Land / Plot</option>
                     <option value="commercial">Commercial Space</option>
                   </select>
                 </div>
@@ -4517,16 +4639,7 @@ function homePage(featured: any[], recent: any[], settings: Record<string, strin
                     <option value="Commercial">Commercial / Office</option>
                   </select>
                 </div>
-                <div>
-                  <label class="block text-xs font-semibold text-gray-700 mb-1">Preferred City</label>
-                  <select id="hfCity" class="w-full px-3.5 py-2.5 rounded-lg border border-[#d9d3c7] bg-white text-sm focus:outline-none focus:border-[#C9A84C]">
-                    <option value="Lagos">Lagos (Ikoyi, VI, Lekki, Ikeja)</option>
-                    <option value="Abuja">Abuja (Maitama, Wuse II, Asokoro)</option>
-                    <option value="Port Harcourt">Port Harcourt (New GRA, Old GRA, Woji)</option>
-                    <option value="Other Nigeria">Other Nigerian City</option>
-                  </select>
-                </div>
-                <div>
+                <div class="sm:col-span-2">
                   <label class="block text-xs font-semibold text-gray-700 mb-1">Bedrooms / Size</label>
                   <select id="hfBeds" class="w-full px-3.5 py-2.5 rounded-lg border border-[#d9d3c7] bg-white text-sm focus:outline-none focus:border-[#C9A84C]">
                     <option value="Any">Any Size / Studio</option>
@@ -4563,7 +4676,7 @@ function homePage(featured: any[], recent: any[], settings: Record<string, strin
                 <i class="fas fa-check-circle text-2xl"></i>
               </div>
               <h3 style="font-family:'DM Serif Display',serif; font-size:1.5rem; color:var(--forest); margin:0;">Property Brief Received</h3>
-              <p class="text-sm text-gray-600 max-w-md mx-auto">Our advisory team will curate matching listings and reach out on your phone or WhatsApp shortly.</p>
+              <p class="text-sm text-gray-600 max-w-md mx-auto">Our property team will curate matching listings and reach out on your phone or WhatsApp shortly.</p>
               <button type="button" onclick="resetHomeFinder()" class="px-4 py-2 rounded-lg border border-gray-300 text-xs font-semibold text-gray-700 hover:bg-white cursor-pointer">Submit Another Request</button>
             </div>
           </div>
@@ -4592,7 +4705,7 @@ function homePage(featured: any[], recent: any[], settings: Record<string, strin
                 phone: document.getElementById('hfPhone').value.trim(),
                 request_type: document.getElementById('hfReqType').value,
                 property_type: document.getElementById('hfPropType').value,
-                city: document.getElementById('hfCity').value,
+                city: '',
                 bedrooms: document.getElementById('hfBeds').value,
                 additional_details: document.getElementById('hfDetails').value.trim(),
                 source: 'homepage-finder'
@@ -5550,7 +5663,7 @@ function propertyDetailPage(prop: any, similar: any[], agent: any, videos: any[]
             </div>
             ${allRoomGalleryPhotos.length > 0 ? `
             <button type="button" onclick="openRoomLightbox(0)" class="whitespace-nowrap shrink-0 px-3.5 py-2 rounded-lg border border-[#dfd9cc] bg-[#faf9f6] hover:border-[#C9A84C] text-xs font-semibold text-[#051C12] cursor-pointer">
-              <i class="fas fa-images text-[#C9A84C] mr-1.5"></i>View All ${allRoomGalleryPhotos.length} Room Photos
+              <i class="fas fa-images text-[#C9A84C] mr-1.5"></i>View Room Gallery
             </button>` : ''}
           </div>
 
@@ -5573,33 +5686,34 @@ function propertyDetailPage(prop: any, similar: any[], agent: any, videos: any[]
               const cover = rmImgs[0] || ''
               const firstLbIdx = Math.max(0, allRoomGalleryPhotos.findIndex((p) => p.roomId === rm.id))
               return `
-              <div id="roomCard-${rm.id}" data-room-card="${rm.id}" class="room-select-card border ${rIdx === 0 ? 'border-[#C9A84C] ring-2 ring-[#C9A84C]/30 bg-amber-50/20' : 'border-gray-200 bg-gray-50/50'} rounded-xl overflow-hidden flex flex-col transition-all">
+              <div id="roomCard-${rm.id}" data-room-card="${rm.id}" class="room-select-card border ${rIdx === 0 ? 'border-[#C9A84C] ring-2 ring-[#C9A84C]/30 bg-amber-50/20' : 'border-gray-200 bg-gray-50/50'} rounded-xl overflow-hidden flex flex-col sm:flex-row transition-all">
                 <!-- Interactive Per-Room Carousel -->
-                <div class="relative h-48 bg-[#051C12] overflow-hidden group">
-                  ${cover ? `<img id="rmMainImg-${rm.id}" src="${escHtml(cover)}" alt="${escHtml(rm.room_name)}" class="w-full h-full object-cover cursor-pointer" onclick="openRoomLightbox(${firstLbIdx})" loading="lazy" />` : `<div class="w-full h-full flex items-center justify-center text-gray-400"><i class="fas fa-bed text-3xl"></i></div>`}
-                  <div class="absolute top-2.5 left-2.5 flex items-center gap-1.5">
-                    <span class="px-2.5 py-1 rounded text-[11px] font-bold uppercase tracking-wider bg-[#051C12]/90 text-white">${escHtml(rm.room_type)}</span>
-                    <span id="rmSelectedTag-${rm.id}" class="${rIdx === 0 ? '' : 'hidden '}px-2 py-1 rounded text-[11px] font-bold bg-[#C9A84C] text-[#051C12]">Selected</span>
+                <div class="sm:w-72 md:w-80 flex-shrink-0 flex flex-col bg-white border-b sm:border-b-0 sm:border-r border-gray-100">
+                  <div class="relative h-52 sm:h-full sm:min-h-[210px] bg-[#051C12] overflow-hidden group flex-1">
+                    ${cover ? `<img id="rmMainImg-${rm.id}" src="${escHtml(cover)}" alt="${escHtml(rm.room_name)}" class="w-full h-full object-cover cursor-pointer" onclick="openRoomLightbox(${firstLbIdx})" loading="lazy" />` : `<div class="w-full h-full flex items-center justify-center text-gray-400"><i class="fas fa-bed text-3xl"></i></div>`}
+                    <div class="absolute top-2.5 left-2.5 flex items-center gap-1.5">
+                      <span class="px-2.5 py-1 rounded text-[11px] font-bold uppercase tracking-wider bg-[#051C12]/90 text-white">${escHtml(rm.room_type)}</span>
+                      <span id="rmSelectedTag-${rm.id}" class="${rIdx === 0 ? '' : 'hidden '}px-2 py-1 rounded text-[11px] font-bold bg-[#C9A84C] text-[#051C12]">Selected</span>
+                    </div>
+                    ${rmImgs.length > 1 ? `
+                    <button type="button" onclick="stepRoomCarousel(${rm.id}, -1, event)" aria-label="Previous room photo" class="absolute left-2 top-1/2 -translate-y-1/2 w-8 h-8 rounded-full bg-white/90 text-gray-800 shadow flex items-center justify-center hover:bg-white cursor-pointer">
+                      <i class="fas fa-chevron-left text-xs"></i>
+                    </button>
+                    <button type="button" onclick="stepRoomCarousel(${rm.id}, 1, event)" aria-label="Next room photo" class="absolute right-2 top-1/2 -translate-y-1/2 w-8 h-8 rounded-full bg-white/90 text-gray-800 shadow flex items-center justify-center hover:bg-white cursor-pointer">
+                      <i class="fas fa-chevron-right text-xs"></i>
+                    </button>` : ''}
                   </div>
                   ${rmImgs.length > 1 ? `
-                  <button type="button" onclick="stepRoomCarousel(${rm.id}, -1, event)" aria-label="Previous room photo" class="absolute left-2 top-1/2 -translate-y-1/2 w-8 h-8 rounded-full bg-white/90 text-gray-800 shadow flex items-center justify-center hover:bg-white cursor-pointer">
-                    <i class="fas fa-chevron-left text-xs"></i>
-                  </button>
-                  <button type="button" onclick="stepRoomCarousel(${rm.id}, 1, event)" aria-label="Next room photo" class="absolute right-2 top-1/2 -translate-y-1/2 w-8 h-8 rounded-full bg-white/90 text-gray-800 shadow flex items-center justify-center hover:bg-white cursor-pointer">
-                    <i class="fas fa-chevron-right text-xs"></i>
-                  </button>
-                  <span id="rmCounter-${rm.id}" class="absolute bottom-2.5 right-2.5 px-2 py-0.5 rounded text-[11px] font-semibold bg-black/70 text-white tabular-nums">1 / ${rmImgs.length}</span>` : ''}
+                  <!-- Thumbnail Strip -->
+                  <div class="flex gap-1.5 p-2.5 overflow-x-auto bg-white border-t border-gray-100">
+                    ${rmImgs.map((u: string, i: number) => `
+                    <button type="button" onclick="setRoomCarousel(${rm.id}, ${i})" data-rm-thumb="${rm.id}-${i}" class="flex-shrink-0 w-12 h-9 rounded overflow-hidden border-2 ${i === 0 ? 'border-[#C9A84C]' : 'border-transparent opacity-70'} cursor-pointer">
+                      <img src="${escHtml(u)}" alt="${escHtml(rm.room_name)} photo ${i + 1}" class="w-full h-full object-cover" loading="lazy" />
+                    </button>`).join('')}
+                  </div>` : ''}
                 </div>
-                ${rmImgs.length > 1 ? `
-                <!-- Thumbnail Strip -->
-                <div class="flex gap-1.5 px-3 pt-2.5 overflow-x-auto bg-white">
-                  ${rmImgs.map((u: string, i: number) => `
-                  <button type="button" onclick="setRoomCarousel(${rm.id}, ${i})" data-rm-thumb="${rm.id}-${i}" class="flex-shrink-0 w-12 h-9 rounded overflow-hidden border-2 ${i === 0 ? 'border-[#C9A84C]' : 'border-transparent opacity-70'} cursor-pointer">
-                    <img src="${escHtml(u)}" alt="${escHtml(rm.room_name)} photo ${i + 1}" class="w-full h-full object-cover" loading="lazy" />
-                  </button>`).join('')}
-                </div>` : ''}
 
-                <div class="p-4 flex-1 flex flex-col bg-white">
+                <div class="p-4 sm:p-5 flex-1 flex flex-col bg-white">
                   <div class="flex items-start justify-between gap-2 mb-1.5">
                     <h3 class="font-bold text-gray-900 text-base leading-snug">${escHtml(rm.room_name)}</h3>
                     <div class="text-right flex-shrink-0">
@@ -5639,7 +5753,7 @@ function propertyDetailPage(prop: any, similar: any[], agent: any, videos: any[]
                     <h3 class="text-sm font-bold uppercase tracking-wider text-[#051C12]">Serviced Apartments</h3>
                     <span class="text-xs font-semibold text-gray-500 tabular-nums">${servicedRooms.length} unit${servicedRooms.length > 1 ? 's' : ''}</span>
                   </div>
-                  <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  <div class="grid grid-cols-1 gap-5">
                     ${servicedRooms.map((rm) => renderRoomCardHtml(rm, parsedRooms.indexOf(rm))).join('')}
                   </div>
                 </div>
@@ -5648,7 +5762,7 @@ function propertyDetailPage(prop: any, similar: any[], agent: any, videos: any[]
                     <h3 class="text-sm font-bold uppercase tracking-wider text-[#051C12]">Hotel Rooms</h3>
                     <span class="text-xs font-semibold text-gray-500 tabular-nums">${hotelRooms.length} unit${hotelRooms.length > 1 ? 's' : ''}</span>
                   </div>
-                  <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  <div class="grid grid-cols-1 gap-5">
                     ${hotelRooms.map((rm) => renderRoomCardHtml(rm, parsedRooms.indexOf(rm))).join('')}
                   </div>
                 </div>
@@ -5657,14 +5771,14 @@ function propertyDetailPage(prop: any, similar: any[], agent: any, videos: any[]
                   <div class="flex items-center justify-between border-b border-gray-200 pb-2 mb-4">
                     <h3 class="text-sm font-bold uppercase tracking-wider text-[#051C12]">Additional Suites</h3>
                   </div>
-                  <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  <div class="grid grid-cols-1 gap-5">
                     ${otherRooms.map((rm) => renderRoomCardHtml(rm, parsedRooms.indexOf(rm))).join('')}
                   </div>
                 </div>` : ''}
               </div>`
             }
             return `
-            <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div class="grid grid-cols-1 gap-5">
               ${parsedRooms.map((rm, rIdx) => renderRoomCardHtml(rm, rIdx)).join('')}
             </div>`
           })()}
@@ -6120,7 +6234,7 @@ function propertyDetailPage(prop: any, similar: any[], agent: any, videos: any[]
                 var thumbsEl = document.getElementById('lbThumbs');
                 if (imgEl) imgEl.src = p.url;
                 if (titleEl) titleEl.textContent = p.roomName;
-                if (metaEl) metaEl.textContent = '₦' + Number(p.price || 0).toLocaleString('en-NG') + ' / night · Photo ' + (lbIdx + 1) + ' of ' + ALL_ROOM_PHOTOS.length;
+                if (metaEl) metaEl.textContent = '₦' + Number(p.price || 0).toLocaleString('en-NG') + ' / night';
                 if (thumbsEl) {
                   thumbsEl.innerHTML = '';
                   ALL_ROOM_PHOTOS.forEach(function(item, idx) {
@@ -6152,7 +6266,7 @@ function propertyDetailPage(prop: any, similar: any[], agent: any, videos: any[]
                 document.querySelectorAll('.room-select-card').forEach(function(card) {
                   var cid = Number(card.getAttribute('data-room-card'));
                   var isSel = cid === Number(rm.id);
-                  card.className = 'room-select-card border rounded-xl overflow-hidden flex flex-col transition-all ' + (isSel ? 'border-[#C9A84C] ring-2 ring-[#C9A84C]/30 bg-amber-50/20' : 'border-gray-200 bg-gray-50/50');
+                  card.className = 'room-select-card border rounded-xl overflow-hidden flex flex-col sm:flex-row transition-all ' + (isSel ? 'border-[#C9A84C] ring-2 ring-[#C9A84C]/30 bg-amber-50/20' : 'border-gray-200 bg-gray-50/50');
                   var tag = document.getElementById('rmSelectedTag-' + cid);
                   if (tag) tag.classList.toggle('hidden', !isSel);
                   var btn = document.getElementById('rmSelectBtn-' + cid);
@@ -6702,7 +6816,7 @@ function contactPage(settings: Record<string, string> = {}): string {
   <section style="background:var(--forest); padding:72px 0 60px;">
     <div class="max-w-7xl mx-auto px-6 text-center">
       <h1 style="font-family:'DM Serif Display',serif; font-size:clamp(2rem,4vw,3.2rem); color:#fff; font-weight:400; margin-bottom:16px;">${escHtml(settings.contact_hero_title || 'Contact Us')}</h1>
-      <p style="font-family:'Plus Jakarta Sans',sans-serif; font-size:1rem; color:rgba(255,255,255,0.65); max-width:520px; margin:0 auto;">${escHtml(settings.contact_hero_subtitle || "We'd love to hear from you. Reach out for enquiries about our properties, hospitality services, or investment advisory.")}</p>
+      <p style="font-family:'Plus Jakarta Sans',sans-serif; font-size:1rem; color:rgba(255,255,255,0.65); max-width:520px; margin:0 auto;">${escHtml(settings.contact_hero_subtitle || "We'd love to hear from you. Reach out for enquiries about our properties, hospitality services, or Purecrest PMS.")}</p>
     </div>
   </section>
 
@@ -6716,7 +6830,7 @@ function contactPage(settings: Record<string, string> = {}): string {
           <h2 style="font-family:'DM Serif Display',serif; font-size:1.75rem; color:var(--forest); margin-bottom:8px; font-weight:400;">Get in Touch</h2>
           <p style="font-family:'Plus Jakarta Sans',sans-serif; font-size:0.9rem; color:#666; margin-bottom:32px; line-height:1.7;">${escHtml(settings.contact_office_intro || "Call us, chat on WhatsApp, or send a message — we're available to help you navigate your real estate and hospitality journey.")}</p>
 
-          <div style="display:flex; flex-direction:column; gap:20px; margin-bottom:36px;">
+          <div style="display:flex; flex-direction:column; gap:20px; margin-bottom:28px;">
             <div style="display:flex; align-items:flex-start; gap:16px;">
               <div style="width:44px; height:44px; border-radius:50%; background:rgba(5,28,18,0.08); display:flex; align-items:center; justify-content:center; flex-shrink:0;">
                 <i class="fas fa-envelope" style="color:var(--gold); font-size:0.9rem;"></i>
@@ -6735,6 +6849,16 @@ function contactPage(settings: Record<string, string> = {}): string {
                 <a href="https://wa.me/${waDigits}" target="_blank" rel="noopener noreferrer" style="font-family:'Plus Jakarta Sans',sans-serif; font-size:0.9rem; color:var(--forest); text-decoration:none; font-weight:600;">${escHtml(waNum)}</a>
               </div>
             </div>
+          </div>
+
+          <!-- Purecrest PMS Demo CTA Card -->
+          <div style="background:#0B1F3A; border-radius:10px; padding:22px; margin-bottom:24px; border:1px solid rgba(201,168,76,0.35);">
+            <p style="font-family:'Plus Jakarta Sans',sans-serif; font-size:0.7rem; font-weight:700; letter-spacing:0.12em; text-transform:uppercase; color:var(--gold); margin-bottom:6px;">Purecrest PMS</p>
+            <h3 style="font-family:'DM Serif Display',serif; font-size:1.25rem; color:#fff; margin-bottom:8px; font-weight:400;">Interested in Purecrest PMS?</h3>
+            <p style="font-family:'Plus Jakarta Sans',sans-serif; font-size:0.82rem; color:rgba(255,255,255,0.75); line-height:1.6; margin-bottom:14px;">Share your property size, room count, and location on our dedicated PMS demo form for a tailored walkthrough.</p>
+            <a href="/pms-demo" style="display:inline-flex; align-items:center; gap:8px; padding:10px 18px; background:var(--gold); color:#051C12; border-radius:6px; font-family:'Plus Jakarta Sans',sans-serif; font-size:0.8rem; font-weight:700; text-decoration:none;">
+              Request PMS Demo <i class="fas fa-arrow-right text-[11px]"></i>
+            </a>
           </div>
 
           <!-- Support Hours -->
@@ -6780,11 +6904,11 @@ function contactPage(settings: Record<string, string> = {}): string {
               <label style="display:block; font-family:'Plus Jakarta Sans',sans-serif; font-size:0.8rem; font-weight:600; color:#444; margin-bottom:6px;">Subject</label>
               <select id="contactSubject" style="width:100%; padding:12px 14px; border:1.5px solid #e2e8f0; border-radius:6px; font-family:'Plus Jakarta Sans',sans-serif; font-size:0.875rem; outline:none; background:#fff;">
                 <option value="general">General Enquiry</option>
+                <option value="pms">Purecrest PMS Demo &amp; Software</option>
                 <option value="buy">I want to Buy</option>
                 <option value="rent">I want to Rent</option>
                 <option value="shortlet">Short Let / Hospitality</option>
                 <option value="list">List My Property</option>
-                <option value="consulting">Consulting &amp; Advisory</option>
                 <option value="other">Other</option>
               </select>
             </div>
@@ -6805,6 +6929,15 @@ function contactPage(settings: Record<string, string> = {}): string {
             <a href="/" style="display:inline-flex; align-items:center; gap:6px; padding:10px 20px; background:var(--forest); color:#fff; font-family:'Plus Jakarta Sans',sans-serif; font-size:0.875rem; font-weight:600; text-decoration:none; border-radius:6px;">Back to Home</a>
           </div>
           <script>
+            (function() {
+              try {
+                var svc = new URLSearchParams(window.location.search).get('service') || '';
+                var subjEl = document.getElementById('contactSubject');
+                if (subjEl && (svc === 'pms' || svc === 'hospitality-software')) {
+                  subjEl.value = 'pms';
+                }
+              } catch(_) {}
+            })();
             document.getElementById('contactForm').addEventListener('submit', async (e) => {
               e.preventDefault();
               const btn = e.target.querySelector('button[type="submit"]');
@@ -6838,6 +6971,224 @@ function contactPage(settings: Record<string, string> = {}): string {
     @media (max-width:768px) { .contact-layout-grid { grid-template-columns:1fr !important; } }
   </style>`
   return layout('Contact Us', content, '', settings)
+}
+
+// ==========================================
+// DEDICATED PURECREST PMS DEMO REQUEST PAGE
+// ==========================================
+function pmsDemoPage(settings: Record<string, string> = {}): string {
+  const waNum = settings.whatsapp_number || '+2349130403970'
+  const waDigits = waNum.replace(/[^0-9]/g, '') || '2349130403970'
+  const content = `
+  <section style="background:linear-gradient(135deg, #071426 0%, #0B1F3A 55%, #051C12 100%); padding:72px 0 64px; border-bottom:1px solid rgba(201,168,76,0.22);">
+    <div class="max-w-6xl mx-auto px-6 text-center">
+      <p style="font-family:'Plus Jakarta Sans',sans-serif; font-size:0.72rem; font-weight:700; letter-spacing:0.2em; text-transform:uppercase; color:var(--gold); margin-bottom:12px;">Purecrest PMS · Guided Product Demo</p>
+      <h1 style="font-family:'DM Serif Display',serif; font-size:clamp(2.1rem,4.4vw,3.4rem); color:#fff; font-weight:400; margin:0 0 16px; line-height:1.1; text-wrap:balance;">
+        Manage Your Property with Ease
+      </h1>
+      <p style="font-family:'Plus Jakarta Sans',sans-serif; font-size:1rem; color:rgba(255,255,255,0.78); max-width:640px; margin:0 auto; line-height:1.75;">
+        Get Purecrest PMS for your hotel, serviced apartment, or short-let portfolio. Complete the form below with your property size and location so our product team can prepare your tailored demo.
+      </p>
+    </div>
+  </section>
+
+  <section style="background:var(--cream); padding:64px 0 84px;">
+    <div class="max-w-7xl mx-auto px-6">
+      <div class="grid grid-cols-1 lg:grid-cols-12 gap-10 items-start">
+        <!-- Left: Visual Showcase & Included Highlights -->
+        <div class="lg:col-span-5 space-y-6">
+          <div class="rounded-2xl overflow-hidden border border-[#dfd9cc] bg-[#09182E] shadow-lg">
+            <img src="/assets/aistudio/765A8E25-3D1A-49A2-A568-AFBDD34B88E0_82913bb1.png" alt="Purecrest PMS Dashboard Preview" class="w-full h-auto block" />
+          </div>
+
+          <div class="bg-white rounded-2xl p-6 border border-[#e5e0d4] shadow-sm space-y-4">
+            <h2 style="font-family:'DM Serif Display',serif; font-size:1.45rem; color:var(--forest); margin:0; font-weight:400;">What Your Demo Covers</h2>
+            <div class="space-y-3">
+              ${[
+                ['01', 'Reservation Calendar & Check-In', 'Visual drag-free room allocation, instant guest check-in, and real-time availability tracking.'],
+                ['02', 'Room & Housekeeping Control', 'Live room readiness status, turnaround assignments, and multi-unit inventory coordination.'],
+                ['03', 'Folios, POS & Revenue Reporting', 'Guest billing, point-of-sale charges, daily revenue tracking, and owner financial summaries.'],
+                ['04', 'Onboarding Tailored to Your Size', 'Workflow configuration matched to your room count, staff roles, and property location.'],
+              ].map(([num, ttl, desc]) => `
+              <div class="flex items-start gap-3">
+                <span class="text-xs font-bold text-[#A8883A] pt-0.5 tabular-nums">${num}.</span>
+                <div>
+                  <p class="text-sm font-bold text-[#051C12] m-0">${ttl}</p>
+                  <p class="text-xs text-gray-600 mt-0.5 leading-relaxed">${desc}</p>
+                </div>
+              </div>`).join('')}
+            </div>
+            <div class="pt-4 border-t border-gray-100 flex flex-wrap items-center justify-between gap-3">
+              <a href="/contact?service=pms" class="text-xs font-bold text-[#051C12] hover:text-[#A8883A]" style="text-decoration:none;">
+                Need general assistance? Contact Us <i class="fas fa-arrow-right text-[10px] ml-1"></i>
+              </a>
+              <a href="https://wa.me/${waDigits}" target="_blank" rel="noopener noreferrer" class="text-xs font-bold text-emerald-700 hover:underline inline-flex items-center gap-1.5" style="text-decoration:none;">
+                <i class="fab fa-whatsapp"></i> Chat on WhatsApp
+              </a>
+            </div>
+          </div>
+        </div>
+
+        <!-- Right: Special PMS Demo Request Form -->
+        <div class="lg:col-span-7">
+          <div class="bg-white rounded-2xl p-6 sm:p-8 border border-[#e5e0d4] shadow-md">
+            <h2 style="font-family:'DM Serif Display',serif; font-size:1.75rem; color:var(--forest); margin:0 0 6px; font-weight:400;">Request Your Purecrest PMS Demo</h2>
+            <p class="text-sm text-gray-600 mb-6">Tell us about your property so we can schedule a personalised demonstration and share pricing details.</p>
+
+            <form id="pmsDemoForm" class="space-y-4">
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                  <label for="pmsName" class="block text-xs font-semibold text-gray-700 mb-1.5">Full Name *</label>
+                  <input type="text" id="pmsName" required class="w-full px-3.5 py-2.5 rounded-lg border border-gray-300 bg-white text-sm focus:outline-none focus:border-[#C9A84C]" />
+                </div>
+                <div>
+                  <label for="pmsPhone" class="block text-xs font-semibold text-gray-700 mb-1.5">Phone / WhatsApp Number *</label>
+                  <input type="tel" id="pmsPhone" required class="w-full px-3.5 py-2.5 rounded-lg border border-gray-300 bg-white text-sm focus:outline-none focus:border-[#C9A84C]" />
+                </div>
+                <div>
+                  <label for="pmsEmail" class="block text-xs font-semibold text-gray-700 mb-1.5">Work Email Address *</label>
+                  <input type="email" id="pmsEmail" required class="w-full px-3.5 py-2.5 rounded-lg border border-gray-300 bg-white text-sm focus:outline-none focus:border-[#C9A84C]" />
+                </div>
+                <div>
+                  <label for="pmsPropertyName" class="block text-xs font-semibold text-gray-700 mb-1.5">Property / Hotel Name *</label>
+                  <input type="text" id="pmsPropertyName" required class="w-full px-3.5 py-2.5 rounded-lg border border-gray-300 bg-white text-sm focus:outline-none focus:border-[#C9A84C]" />
+                </div>
+                <div>
+                  <label for="pmsPropertyType" class="block text-xs font-semibold text-gray-700 mb-1.5">Property Type *</label>
+                  <select id="pmsPropertyType" required class="w-full px-3.5 py-2.5 rounded-lg border border-gray-300 bg-white text-sm focus:outline-none focus:border-[#C9A84C]">
+                    <option value="Hotel">Hotel</option>
+                    <option value="Serviced Apartments / Short-Lets">Serviced Apartments / Short-Lets</option>
+                    <option value="Boutique Hotel">Boutique Hotel</option>
+                    <option value="Apart-Hotel">Apart-Hotel</option>
+                    <option value="Resort / Lodge">Resort / Lodge</option>
+                    <option value="Multi-Property Portfolio">Multi-Property Portfolio</option>
+                  </select>
+                </div>
+                <div>
+                  <label for="pmsPropertySize" class="block text-xs font-semibold text-gray-700 mb-1.5">Property Size (Rooms / Units) *</label>
+                  <select id="pmsPropertySize" required class="w-full px-3.5 py-2.5 rounded-lg border border-gray-300 bg-white text-sm focus:outline-none focus:border-[#C9A84C]">
+                    <option value="1 - 5 Rooms / Units">1 – 5 Rooms / Units</option>
+                    <option value="6 - 15 Rooms / Units">6 – 15 Rooms / Units</option>
+                    <option value="16 - 40 Rooms / Units">16 – 40 Rooms / Units</option>
+                    <option value="41 - 100 Rooms / Units">41 – 100 Rooms / Units</option>
+                    <option value="100+ Rooms / Units">100+ Rooms / Units</option>
+                  </select>
+                </div>
+                <div>
+                  <label for="pmsRoomCount" class="block text-xs font-semibold text-gray-700 mb-1.5">Exact Number of Rooms / Units</label>
+                  <input type="number" id="pmsRoomCount" min="1" class="w-full px-3.5 py-2.5 rounded-lg border border-gray-300 bg-white text-sm focus:outline-none focus:border-[#C9A84C]" />
+                </div>
+                <div>
+                  <label for="pmsLocation" class="block text-xs font-semibold text-gray-700 mb-1.5">Property Location (City, State / Country) *</label>
+                  <input type="text" id="pmsLocation" required class="w-full px-3.5 py-2.5 rounded-lg border border-gray-300 bg-white text-sm focus:outline-none focus:border-[#C9A84C]" />
+                </div>
+                <div>
+                  <label for="pmsCurrentSetup" class="block text-xs font-semibold text-gray-700 mb-1.5">Current Management Setup</label>
+                  <select id="pmsCurrentSetup" class="w-full px-3.5 py-2.5 rounded-lg border border-gray-300 bg-white text-sm focus:outline-none focus:border-[#C9A84C]">
+                    <option value="Manual / Spreadsheets">Manual / Spreadsheets</option>
+                    <option value="Switching from Another PMS">Switching from Another PMS</option>
+                    <option value="OTA Channels Only">OTA Channels Only (Airbnb / Booking.com)</option>
+                    <option value="New Property Launch">Launching a New Property</option>
+                  </select>
+                </div>
+                <div>
+                  <label for="pmsDemoFormat" class="block text-xs font-semibold text-gray-700 mb-1.5">Preferred Demo Format</label>
+                  <select id="pmsDemoFormat" class="w-full px-3.5 py-2.5 rounded-lg border border-gray-300 bg-white text-sm focus:outline-none focus:border-[#C9A84C]">
+                    <option value="Live Video Walkthrough">Live Video Walkthrough (Zoom / Meet)</option>
+                    <option value="In-Person Consultation">In-Person Consultation</option>
+                    <option value="Phone / WhatsApp Briefing">Phone / WhatsApp Briefing</option>
+                  </select>
+                </div>
+              </div>
+
+              <div>
+                <label for="pmsNotes" class="block text-xs font-semibold text-gray-700 mb-1.5">Additional Operational Requirements</label>
+                <textarea id="pmsNotes" rows="3" class="w-full px-3.5 py-2.5 rounded-lg border border-gray-300 bg-white text-sm focus:outline-none focus:border-[#C9A84C] resize-none"></textarea>
+              </div>
+
+              <div id="pmsError" class="hidden text-xs px-3.5 py-2.5 rounded-lg bg-red-50 text-red-700 border border-red-200 font-medium"></div>
+
+              <div class="pt-2 flex flex-wrap items-center justify-between gap-3">
+                <span class="text-xs text-gray-500">Our product team responds within 1 business day</span>
+                <button type="submit" id="pmsSubmitBtn" class="btn-primary whitespace-nowrap shrink-0" style="border:none; cursor:pointer;">
+                  Request PMS Demo <i class="fas fa-arrow-right text-xs"></i>
+                </button>
+              </div>
+            </form>
+
+            <div id="pmsSuccess" class="hidden text-center py-8 space-y-4">
+              <div class="w-14 h-14 rounded-full bg-emerald-100 text-emerald-700 flex items-center justify-center mx-auto">
+                <i class="fas fa-check-circle text-2xl"></i>
+              </div>
+              <h3 style="font-family:'DM Serif Display',serif; font-size:1.65rem; color:var(--forest); margin:0;">PMS Demo Request Received</h3>
+              <p class="text-sm text-gray-600 max-w-md mx-auto leading-relaxed">Thank you. Our Purecrest PMS specialists have received your property size and location details and will reach out shortly to confirm your demo session.</p>
+              <div class="flex flex-wrap justify-center gap-3 pt-2">
+                <a href="https://wa.me/${waDigits}" target="_blank" rel="noopener noreferrer" class="px-5 py-2.5 rounded-lg bg-[#25d366] text-white text-xs font-bold inline-flex items-center gap-2" style="text-decoration:none;">
+                  <i class="fab fa-whatsapp"></i> Message on WhatsApp
+                </a>
+                <a href="/contact?service=pms" class="px-5 py-2.5 rounded-lg border border-gray-300 text-xs font-semibold text-gray-700 hover:bg-gray-50" style="text-decoration:none;">
+                  Contact Page
+                </a>
+                <button type="button" onclick="resetPmsForm()" class="px-5 py-2.5 rounded-lg border border-gray-300 text-xs font-semibold text-gray-700 hover:bg-gray-50 cursor-pointer">
+                  Submit Another Request
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+  <script>
+    (function() {
+      var form = document.getElementById('pmsDemoForm');
+      var okBox = document.getElementById('pmsSuccess');
+      var errBox = document.getElementById('pmsError');
+      if (form) {
+        form.addEventListener('submit', async function(e) {
+          e.preventDefault();
+          if (errBox) errBox.classList.add('hidden');
+          var btn = document.getElementById('pmsSubmitBtn');
+          var orig = btn ? btn.innerHTML : '';
+          if (btn) { btn.disabled = true; btn.textContent = 'Submitting...'; }
+          try {
+            var res = await fetch('/api/pms-demo', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                full_name: document.getElementById('pmsName').value.trim(),
+                phone: document.getElementById('pmsPhone').value.trim(),
+                email: document.getElementById('pmsEmail').value.trim(),
+                property_name: document.getElementById('pmsPropertyName').value.trim(),
+                property_type: document.getElementById('pmsPropertyType').value,
+                property_size: document.getElementById('pmsPropertySize').value,
+                exact_rooms: document.getElementById('pmsRoomCount').value.trim(),
+                location: document.getElementById('pmsLocation').value.trim(),
+                current_setup: document.getElementById('pmsCurrentSetup').value,
+                demo_format: document.getElementById('pmsDemoFormat').value,
+                notes: document.getElementById('pmsNotes').value.trim()
+              })
+            });
+            var data = await res.json();
+            if (data.success) {
+              form.classList.add('hidden');
+              if (okBox) okBox.classList.remove('hidden');
+            } else {
+              if (errBox) { errBox.textContent = data.error || 'Could not submit request.'; errBox.classList.remove('hidden'); }
+            }
+          } catch (_) {
+            if (errBox) { errBox.textContent = 'Network error. Please try again.'; errBox.classList.remove('hidden'); }
+          }
+          if (btn) { btn.disabled = false; btn.innerHTML = orig; }
+        });
+      }
+      window.resetPmsForm = function() {
+        if (form) { form.reset(); form.classList.remove('hidden'); }
+        if (okBox) okBox.classList.add('hidden');
+      };
+    })();
+  </script>`
+  return layout('Get Purecrest PMS | Request Demo', content, '', settings)
 }
 
 function privacyPage(settings: Record<string, string> = {}): string {
@@ -7324,7 +7675,7 @@ function aboutPage(settings: Record<string, string> = {}): string {
       <div style="display:grid; grid-template-columns:repeat(4,1fr); gap:24px;" class="services-about-grid">
         ${[
           {icon:'fa-hotel', title:'Purecrest Hospitality', items:['Hotel Management','Serviced Apartments','Short-let Management','Guest Experience Optimization']},
-          {icon:'fa-building', title:'Purecrest Property', items:['Real Estate Development','Property Sales & Leasing','Property Management','Real Estate Advisory']},
+          {icon:'fa-building', title:'Purecrest Property', items:['Real Estate Development','Property Sales & Leasing','Property Management','Tenant & Facility Care']},
           {icon:'fa-chart-bar', title:'Purecrest Solutions', items:['Branding & Identity','Digital Marketing','Web Development','Booking Systems']},
           {icon:'fa-laptop-code', title:'Pure Crest Technology', items:['Web Development','Booking Systems','Hospitality Software','Digital Solutions']},
         ].map(s => `
@@ -7664,7 +8015,7 @@ function servicesPage(settings: Record<string, string> = {}): string {
               <i class="fas fa-building" style="color:var(--gold);font-size:1.2rem;"></i>
             </div>
             <h3 style="font-family:'DM Serif Display',serif; font-size:1.5rem; color:#fff; margin-bottom:12px; font-weight:400;">Property Sales &amp; Leasing</h3>
-            <p style="font-family:'Plus Jakarta Sans',sans-serif; font-size:0.875rem; line-height:1.8; color:rgba(255,255,255,0.68);">We connect buyers, sellers, tenants, and investors with the right properties and strategic advisory that drives real estate success.</p>
+            <p style="font-family:'Plus Jakarta Sans',sans-serif; font-size:0.875rem; line-height:1.8; color:rgba(255,255,255,0.68);">We connect buyers, sellers, and tenants with the right properties and dedicated support that drives real estate success.</p>
             <div style="margin-top:24px; padding-top:18px; border-top:1px solid rgba(255,255,255,0.1);">
               <span style="font-family:'Plus Jakarta Sans',sans-serif; font-size:0.72rem; color:var(--gold); letter-spacing:0.1em; text-transform:uppercase;">Lagos · Abuja · Port Harcourt</span>
             </div>
@@ -7672,9 +8023,9 @@ function servicesPage(settings: Record<string, string> = {}): string {
         </div>
         <div>
           <h2 style="font-family:'DM Serif Display',serif; font-size:clamp(1.8rem,3vw,2.5rem); color:var(--forest); margin-bottom:20px; font-weight:400; line-height:1.15;">Purecrest Property</h2>
-          <p style="font-family:'Plus Jakarta Sans',sans-serif; font-size:0.9rem; line-height:1.85; color:#555; margin-bottom:24px;">${escHtml(settings.svc_prop_body || 'We deliver comprehensive real estate services — from property development and sales to leasing, management, and investment advisory — helping clients achieve measurable results.')}</p>
+          <p style="font-family:'Plus Jakarta Sans',sans-serif; font-size:0.9rem; line-height:1.85; color:#555; margin-bottom:24px;">${escHtml(settings.svc_prop_body || 'We deliver comprehensive real estate services — from property development and sales to leasing and property management — helping clients achieve measurable results.')}</p>
           <ul style="list-style:none; padding:0; margin:0 0 28px;">
-            ${['Real Estate Development','Property Sales & Acquisition','Residential & Commercial Leasing','Property Management','Investment Advisory','Valuation & Feasibility Studies'].map(item =>
+            ${['Real Estate Development','Property Sales & Acquisition','Residential & Commercial Leasing','Property Management','Title & Documentation','Valuation & Feasibility Studies'].map(item =>
               `<li style="display:flex; align-items:center; gap:10px; margin-bottom:10px; font-family:'Plus Jakarta Sans',sans-serif; font-size:0.875rem; color:#333;"><i class="fas fa-check" style="color:var(--gold); font-size:0.75rem; flex-shrink:0;"></i>${item}</li>`
             ).join('')}
           </ul>
@@ -7986,8 +8337,8 @@ function propertyServicesPage(settings: Record<string, string> = {}): string {
   <!-- Hero -->
   <section style="background:var(--navy); padding:80px 0 70px; position:relative; overflow:hidden;">
     <div class="max-w-7xl mx-auto px-6 text-center" style="position:relative; z-index:2;">
-      <h1 style="font-family:'DM Serif Display',serif; font-size:clamp(2rem,4.5vw,3.5rem); color:#fff; font-weight:400; margin-bottom:18px; line-height:1.1;">${formatMultiline(settings.prop_hero_title, 'Property Sales, Leasing\n& Advisory')}</h1>
-      <p style="font-family:'Plus Jakarta Sans',sans-serif; font-size:1rem; color:rgba(255,255,255,0.65); max-width:580px; margin:0 auto 32px; line-height:1.7;">${escHtml(settings.prop_hero_subtitle || 'We connect buyers, sellers, tenants, and investors with premium residential and commercial properties across Nigeria — with expert advisory at every step.')}</p>
+      <h1 style="font-family:'DM Serif Display',serif; font-size:clamp(2rem,4.5vw,3.5rem); color:#fff; font-weight:400; margin-bottom:18px; line-height:1.1;">${formatMultiline(settings.prop_hero_title, 'Property Sales, Leasing\n& Management')}</h1>
+      <p style="font-family:'Plus Jakarta Sans',sans-serif; font-size:1rem; color:rgba(255,255,255,0.65); max-width:580px; margin:0 auto 32px; line-height:1.7;">${escHtml(settings.prop_hero_subtitle || 'We connect buyers, sellers, and tenants with premium residential and commercial properties across Nigeria — with trusted service at every step.')}</p>
       <div style="display:flex; gap:14px; justify-content:center; flex-wrap:wrap;">
         ${getPublicSectionToggles(settings).showProperties ? `<a href="/properties" class="btn-primary">Browse Properties <i class="fas fa-arrow-right" style="font-size:0.75rem;"></i></a>` : (getPublicSectionToggles(settings).showListings ? `<a href="/listings" class="btn-primary">Browse Listings <i class="fas fa-arrow-right" style="font-size:0.75rem;"></i></a>` : '')}
         <a href="/contact" class="btn-outline">Talk to an Agent</a>
@@ -8000,16 +8351,16 @@ function propertyServicesPage(settings: Record<string, string> = {}): string {
     <div class="max-w-7xl mx-auto px-6">
       <div style="text-align:center; margin-bottom:56px;">
         <p style="font-family:'Plus Jakarta Sans',sans-serif; font-size:0.7rem; font-weight:700; letter-spacing:0.18em; text-transform:uppercase; color:var(--gold); margin-bottom:12px;">OUR PROPERTY SERVICES</p>
-        <h2 style="font-family:'DM Serif Display',serif; font-size:clamp(1.6rem,3vw,2.2rem); color:var(--forest); margin:0; font-weight:400;">${escHtml(settings.prop_services_heading || 'From Acquisition to Investment')}</h2>
+        <h2 style="font-family:'DM Serif Display',serif; font-size:clamp(1.6rem,3vw,2.2rem); color:var(--forest); margin:0; font-weight:400;">${escHtml(settings.prop_services_heading || 'Comprehensive Real Estate Services')}</h2>
       </div>
       <div style="display:grid; grid-template-columns:repeat(3,1fr); gap:24px;" class="prop-svc-grid">
         ${[
           {icon:'fa-handshake', title:'Property Sales', desc:'We help buyers find premium residential and commercial properties — from apartments and duplexes to plots of land and commercial spaces.'},
           {icon:'fa-key', title:'Rentals & Leasing', desc:'End-to-end rental management including tenant sourcing, lease agreements, rent collection, and ongoing property management.'},
-          {icon:'fa-hard-hat', title:'Development & Construction', desc:'Advisory and project management for residential and commercial real estate development from concept to completion.'},
+          {icon:'fa-hard-hat', title:'Development & Construction', desc:'End-to-end project management for residential and commercial real estate development from concept to completion.'},
           {icon:'fa-search-location', title:'Property Search', desc:'Personalised property search service matching buyers and tenants with the right properties based on location, budget, and lifestyle.'},
           {icon:'fa-file-contract', title:'Legal & Documentation', desc:'Support with title verification, deed of assignment, survey plans, consent, and all property documentation.'},
-          {icon:'fa-chart-pie', title:'Investment Advisory', desc:'Strategic guidance on real estate investment — property selection, return analysis, portfolio diversification, and exit strategies.'},
+          {icon:'fa-cogs', title:'Facility & Asset Management', desc:'Structured maintenance, vendor supervision, and tenant coordination to protect long-term property condition and value.'},
         ].map(s => `
           <div style="background:#F9F9F7; border-radius:8px; padding:28px; border:1px solid #e8e8e4; transition:transform 0.2s, box-shadow 0.2s;" onmouseover="this.style.transform='translateY(-4px)'; this.style.boxShadow='0 8px 24px rgba(0,0,0,0.1)'" onmouseout="this.style.transform='none'; this.style.boxShadow='none'">
             <h3 style="font-family:'DM Serif Display',serif; font-size:1.1rem; color:var(--forest); margin-bottom:10px; font-weight:400;">${s.title}</h3>
@@ -8508,7 +8859,7 @@ function technologyPage(settings: Record<string, string> = {}): string {
           </div>
           <div style="display:flex; gap:12px; flex-wrap:wrap;">
             <a href="${escHtml(pmsUrl)}" target="_blank" rel="noopener noreferrer" class="btn-primary">Visit pchpms.com <i class="fas fa-external-link-alt" style="font-size:0.75rem;"></i></a>
-            <a href="/contact?service=hospitality-software" class="btn-outline" style="background:transparent; border-color:var(--forest); color:var(--forest);">Request Demo</a>
+            <a href="/pms-demo" class="btn-outline" style="background:transparent; border-color:var(--forest); color:var(--forest);">Request Demo</a>
           </div>
         </div>
         <div style="position:relative;">
@@ -9259,9 +9610,9 @@ function investPage(settings: Record<string, string> = {}): string {
       <div style="display:grid; grid-template-columns:repeat(4,1fr); gap:24px;" class="steps-grid">
         ${[
           {step:'01', title:'Submit Enquiry', desc:'Fill out the investor form below. Our investment team reviews your profile and goals.'},
-          {step:'02', title:'Advisory Call', desc:'We schedule a one-on-one consultation to discuss opportunities that fit your investment profile.'},
-          {step:'03', title:'Due Diligence', desc:'We provide full documentation, legal review, and financial projections for your selected investment.'},
-          {step:'04', title:'Start Earning', desc:'Once invested, we manage everything while you receive regular updates and your agreed returns.'},
+          {step:'02', title:'Discovery Call', desc:'We schedule a one-on-one consultation to discuss hospitality and property options that fit your goals.'},
+          {step:'03', title:'Due Diligence', desc:'We provide full documentation, legal review, and financial projections for your selected project.'},
+          {step:'04', title:'Start Operating', desc:'Once onboarded, we manage everything while you receive regular updates and agreed reporting.'},
         ].map(s => `
           <div style="text-align:center; padding:28px 20px;">
             <div style="font-family:'DM Serif Display',serif; font-size:2.5rem; color:rgba(201,168,76,0.2); margin-bottom:12px; line-height:1;">${s.step}</div>
@@ -9280,9 +9631,9 @@ function investPage(settings: Record<string, string> = {}): string {
   <section id="investor-form" style="background:var(--cream); padding:90px 0;">
     <div class="max-w-4xl mx-auto px-6">
       <div style="text-align:center; margin-bottom:48px;">
-        <p style="font-family:'Plus Jakarta Sans',sans-serif; font-size:0.7rem; font-weight:700; letter-spacing:0.18em; text-transform:uppercase; color:var(--gold); margin-bottom:12px;">INVESTOR ENQUIRY</p>
-        <h2 style="font-family:'DM Serif Display',serif; font-size:clamp(1.6rem,3vw,2.5rem); color:var(--forest); margin:0; font-weight:400;">Express Your Investment Interest</h2>
-        <p style="font-family:'Plus Jakarta Sans',sans-serif; font-size:0.9rem; color:#888; margin-top:14px;">Complete the form below and our investment advisory team will contact you within 48 hours.</p>
+        <p style="font-family:'Plus Jakarta Sans',sans-serif; font-size:0.7rem; font-weight:700; letter-spacing:0.18em; text-transform:uppercase; color:var(--gold); margin-bottom:12px;">PARTNER ENQUIRY</p>
+        <h2 style="font-family:'DM Serif Display',serif; font-size:clamp(1.6rem,3vw,2.5rem); color:var(--forest); margin:0; font-weight:400;">Express Your Partnership Interest</h2>
+        <p style="font-family:'Plus Jakarta Sans',sans-serif; font-size:0.9rem; color:#888; margin-top:14px;">Complete the form below and our team will contact you within 48 hours.</p>
       </div>
       <div style="background:#fff; border-radius:16px; padding:48px; box-shadow:0 4px 32px rgba(0,0,0,0.08);">
         <form id="investForm">
@@ -9324,7 +9675,7 @@ function investPage(settings: Record<string, string> = {}): string {
                   <option value="Property Development">Property Development Partnership</option>
                   <option value="Business Solutions Investment">Business Solutions Investment</option>
                   <option value="Multiple">Multiple Areas</option>
-                  <option value="Advisory">Investment Advisory Only</option>
+                  <option value="Partnership">Partnership Consultation</option>
                 </select>
               </div>
               <div>
@@ -9437,7 +9788,7 @@ function investPage(settings: Record<string, string> = {}): string {
             <i class="fas fa-check" style="color:var(--gold); font-size:2rem;"></i>
           </div>
           <h3 style="font-family:'DM Serif Display',serif; font-size:1.8rem; color:var(--forest); margin-bottom:12px; font-weight:400;">Enquiry Received!</h3>
-          <p style="font-family:'Plus Jakarta Sans',sans-serif; font-size:0.95rem; color:#666; margin-bottom:8px; max-width:480px; margin-left:auto; margin-right:auto; line-height:1.7;">Thank you for your interest in investing with Purecrest. Our investment advisory team will review your enquiry and contact you within 48 hours.</p>
+          <p style="font-family:'Plus Jakarta Sans',sans-serif; font-size:0.95rem; color:#666; margin-bottom:8px; max-width:480px; margin-left:auto; margin-right:auto; line-height:1.7;">Thank you for your interest in partnering with Purecrest. Our team will review your enquiry and contact you within 48 hours.</p>
           <p style="font-family:'Plus Jakarta Sans',sans-serif; font-size:0.875rem; color:#888; margin-bottom:28px;">For urgent enquiries, <a href="https://wa.me/2349130403970" target="_blank" style="color:var(--gold); text-decoration:none; font-weight:600;">WhatsApp us: +234 913 040 3970</a></p>
           <a href="/" style="display:inline-flex; align-items:center; gap:8px; padding:12px 24px; background:var(--forest); color:#fff; font-family:'Plus Jakarta Sans',sans-serif; font-size:0.875rem; font-weight:600; text-decoration:none; border-radius:6px;">Back to Home <i class="fas fa-arrow-right" style="font-size:0.75rem;"></i></a>
         </div>
@@ -10737,7 +11088,7 @@ function adminDashboardPage(
     { key: 'hospitality_hero_image', label: 'Hospitality Page Hero Image', icon: 'fa-concierge-bell', color: 'emerald', def: '/assets/images/hospitality_hero.jpg' },
     { key: 'service_img_solutions', label: 'Pure Crest Technology Card', icon: 'fa-laptop-code', color: 'purple', def: '/assets/aistudio/3C945DE4-8BB6-448E-8828-635AEAEE8958_d7ecfef0.png' },
     { key: 'service_img_virtual_support', label: 'Virtual Support Service Card', icon: 'fa-headset', color: 'teal', def: '/assets/aistudio/F1834A2C-2DF3-4AEB-8A69-8229BB53CCAC_9dec0e0c.png' },
-    { key: 'pms_banner_image', label: 'Hotel PMS Showcase Visual', icon: 'fa-desktop', color: 'indigo', def: '/assets/aistudio/file_0000000010048243a99f6cbf32d7ed60_c627ea67.png' },
+    { key: 'pms_banner_image', label: 'Hotel PMS Showcase Visual', icon: 'fa-desktop', color: 'indigo', def: '/assets/aistudio/765A8E25-3D1A-49A2-A568-AFBDD34B88E0_82913bb1.png' },
   ]
 
   const content = `

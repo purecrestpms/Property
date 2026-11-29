@@ -41,7 +41,7 @@ export const CMS_TABS: CmsTab[] = [
     description: 'Manage hero banner, service cards, OTA banner, property management promise, training section, and bottom call-to-action.',
     fields: [
       { key: 'hero_title', label: 'Hero Headline (use Enter for line break)', type: 'textarea', defaultVal: 'Hospitality & Property\nManagement Solutions' },
-      { key: 'hero_subtitle', label: 'Hero Subheadline', type: 'textarea', defaultVal: 'Purecrest delivers world-class hotel management, short-let operations, property sales, leasing, and advisory — helping owners maximise returns and guests enjoy exceptional stays.' },
+      { key: 'hero_subtitle', label: 'Hero Subheadline', type: 'textarea', defaultVal: 'Purecrest delivers world-class hotel management, short-let operations, property sales, leasing, and hospitality software — helping owners maximise returns and guests enjoy exceptional stays.' },
       { key: 'hero_bg_image', label: 'Hero Background Image', type: 'image', defaultVal: '/assets/images/hero_purecrest_hospitality_1795928124148.jpg', help: 'Recommended landscape photo (1600×900+).' },
       { key: 'hero_cta_1_text', label: 'Primary CTA Button Text', type: 'text', defaultVal: 'Contact Us' },
       { key: 'hero_cta_1_url', label: 'Primary CTA Button Link', type: 'text', defaultVal: '/contact' },
@@ -52,11 +52,11 @@ export const CMS_TABS: CmsTab[] = [
       { key: 'shortlet_secondary_cta_text', label: 'Featured Shortlet Secondary Button Text', type: 'text', defaultVal: 'Check Dates & Rates' },
       { key: 'shortlet_secondary_cta_url', label: 'Featured Shortlet Secondary Button Link (optional)', type: 'text', defaultVal: '', help: 'Leave blank to link directly to all room types & suites (#rooms).' },
       { key: 'whatwedo_title', label: 'What We Do — Heading', type: 'textarea', defaultVal: 'Integrated Solutions.\nEndless Possibilities.' },
-      { key: 'whatwedo_body', label: 'What We Do — Description', type: 'textarea', defaultVal: 'Purecrest is a dynamic company providing end-to-end solutions in hospitality and real estate. From premium hospitality management to property development and investment advisory, we create spaces and experiences that stand the test of time.' },
+      { key: 'whatwedo_body', label: 'What We Do — Description', type: 'textarea', defaultVal: 'Purecrest is a dynamic company providing end-to-end solutions in hospitality and real estate. From premium hospitality management to property development, sales, leasing, and technology, we create spaces and experiences that stand the test of time.' },
       { key: 'service_card_1_title', label: 'Card 1 Title (Hospitality)', type: 'text', defaultVal: 'Purecrest Hospitality' },
       { key: 'service_card_1_desc', label: 'Card 1 Description', type: 'textarea', defaultVal: 'Hotel management, serviced apartments, and short-let operations delivering exceptional guest experiences and maximum owner returns.' },
       { key: 'service_card_2_title', label: 'Card 2 Title (Property)', type: 'text', defaultVal: 'Purecrest Property' },
-      { key: 'service_card_2_desc', label: 'Card 2 Description', type: 'textarea', defaultVal: 'Real estate development, property sales, leasing, and investment advisory creating lasting value across Nigeria.' },
+      { key: 'service_card_2_desc', label: 'Card 2 Description', type: 'textarea', defaultVal: 'Real estate development, property sales, leasing, and property management creating lasting value across Nigeria.' },
       { key: 'service_card_3_title', label: 'Card 3 Title (Technology)', type: 'text', defaultVal: 'Pure Crest Technology' },
       { key: 'service_card_3_desc', label: 'Card 3 Description', type: 'textarea', defaultVal: 'Web development, booking systems, and hospitality software powering modern hospitality and property businesses.' },
       { key: 'service_img_solutions', label: 'Card 3 Image (Pure Crest Technology)', type: 'image', defaultVal: '/assets/aistudio/3C945DE4-8BB6-448E-8828-635AEAEE8958_d7ecfef0.png' },
@@ -80,14 +80,14 @@ export const CMS_TABS: CmsTab[] = [
     description: 'Promote "Get Your Hotel Property Management System" linking directly to pchpms.com across Homepage, Hospitality, and Technology pages.',
     fields: [
       { key: 'pms_banner_enabled', label: 'Show Hotel PMS Marketing Section on Homepage & Hospitality', type: 'toggle', defaultVal: '1' },
-      { key: 'pms_banner_badge', label: 'Eyebrow / Product Label', type: 'text', defaultVal: 'PURECREST HOTEL PMS' },
-      { key: 'pms_banner_title', label: 'Marketing Headline', type: 'text', defaultVal: 'Get Your Hotel Property Management System' },
+      { key: 'pms_banner_badge', label: 'Eyebrow / Product Label', type: 'text', defaultVal: 'PURECREST PMS' },
+      { key: 'pms_banner_title', label: 'Marketing Headline', type: 'text', defaultVal: 'Manage Your Property with Ease — Get Purecrest PMS' },
       { key: 'pms_banner_subtitle', label: 'Marketing Description', type: 'textarea', defaultVal: 'Run your hotel, serviced apartments, or short-let portfolio effortlessly from one cloud platform. Automate reservations, front-desk check-ins, housekeeping, billing, OTA channel sync, and real-time revenue reporting.' },
-      { key: 'pms_banner_cta_text', label: 'Primary CTA Button Text', type: 'text', defaultVal: 'Launch Hotel PMS at pchpms.com' },
-      { key: 'pms_banner_cta_url', label: 'Primary CTA Destination URL', type: 'url', defaultVal: 'https://pchpms.com', help: 'Links directly to your Hotel PMS product website.' },
-      { key: 'pms_banner_secondary_text', label: 'Secondary Button Text', type: 'text', defaultVal: 'Request a Guided Demo' },
-      { key: 'pms_banner_secondary_url', label: 'Secondary Button Link', type: 'text', defaultVal: '/contact?service=hospitality-software' },
-      { key: 'pms_banner_image', label: 'PMS Showcase Image', type: 'image', defaultVal: '/assets/aistudio/3C945DE4-8BB6-448E-8828-635AEAEE8958_d7ecfef0.png', help: 'Upload a dashboard screenshot or hotel operations visual.' },
+      { key: 'pms_banner_cta_text', label: 'Primary CTA Button Text', type: 'text', defaultVal: 'Request PMS Demo' },
+      { key: 'pms_banner_cta_url', label: 'Primary CTA Destination URL', type: 'url', defaultVal: '/pms-demo', help: 'Links directly to your PMS demo request page or pchpms.com.' },
+      { key: 'pms_banner_secondary_text', label: 'Secondary Button Text', type: 'text', defaultVal: 'Contact Us' },
+      { key: 'pms_banner_secondary_url', label: 'Secondary Button Link', type: 'text', defaultVal: '/contact?service=pms' },
+      { key: 'pms_banner_image', label: 'PMS Showcase Image', type: 'image', defaultVal: '/assets/aistudio/765A8E25-3D1A-49A2-A568-AFBDD34B88E0_82913bb1.png', help: 'Upload a dashboard screenshot or hotel operations visual.' },
       { key: 'pms_feature_1', label: 'Feature Bullet 1', type: 'text', defaultVal: 'Front Desk, Reservations & Instant Check-In' },
       { key: 'pms_feature_2', label: 'Feature Bullet 2', type: 'text', defaultVal: 'Real-Time OTA Channel & Booking Sync' },
       { key: 'pms_feature_3', label: 'Feature Bullet 3', type: 'text', defaultVal: 'Automated Billing, Folios & Housekeeping' },
@@ -149,9 +149,9 @@ export const CMS_TABS: CmsTab[] = [
     previewPath: '/property-services',
     description: 'Edit text for the Real Estate & Property Services page.',
     fields: [
-      { key: 'prop_hero_title', label: 'Hero Headline', type: 'textarea', defaultVal: 'Property Sales, Leasing\n& Advisory' },
-      { key: 'prop_hero_subtitle', label: 'Hero Description', type: 'textarea', defaultVal: 'We connect buyers, sellers, tenants, and investors with premium residential and commercial properties across Nigeria — with expert advisory at every step.' },
-      { key: 'prop_services_heading', label: 'Services Grid Heading', type: 'text', defaultVal: 'From Acquisition to Investment' },
+      { key: 'prop_hero_title', label: 'Hero Headline', type: 'textarea', defaultVal: 'Property Sales, Leasing\n& Management' },
+      { key: 'prop_hero_subtitle', label: 'Hero Description', type: 'textarea', defaultVal: 'We connect buyers, sellers, and tenants with premium residential and commercial properties across Nigeria — with trusted service at every step.' },
+      { key: 'prop_services_heading', label: 'Services Grid Heading', type: 'text', defaultVal: 'Comprehensive Real Estate Services' },
       { key: 'prop_cta_title', label: 'Bottom CTA Heading', type: 'text', defaultVal: 'Looking for a Property?' },
       { key: 'prop_cta_subtitle', label: 'Bottom CTA Subtext', type: 'textarea', defaultVal: 'Browse our curated listings or speak to one of our property experts today.' },
     ],
@@ -183,7 +183,7 @@ export const CMS_TABS: CmsTab[] = [
       { key: 'svc_hero_title', label: 'Hero Title', type: 'text', defaultVal: 'Our Services' },
       { key: 'svc_hero_subtitle', label: 'Hero Description', type: 'textarea', defaultVal: 'Three powerful business lines working together to deliver exceptional value — hospitality management, property services, and hospitality technology.' },
       { key: 'svc_hosp_body', label: 'Hospitality Pillar Summary', type: 'textarea', defaultVal: 'We deliver world-class hospitality management, serviced apartment operations, and short-let management that create memorable guest experiences and maximise property returns.' },
-      { key: 'svc_prop_body', label: 'Property Pillar Summary', type: 'textarea', defaultVal: 'We deliver comprehensive real estate services — from property development and sales to leasing, management, and investment advisory — helping clients achieve measurable results.' },
+      { key: 'svc_prop_body', label: 'Property Pillar Summary', type: 'textarea', defaultVal: 'We deliver comprehensive real estate services — from property development and sales to leasing and property management — helping clients achieve measurable results.' },
       { key: 'svc_sol_body', label: 'Pure Crest Technology Pillar Summary', type: 'textarea', defaultVal: 'We engineer web platforms, booking engines, and hospitality software — including Purecrest Hotel PMS — that power modern hotels, serviced apartments, and property businesses.' },
     ],
   },
@@ -199,21 +199,21 @@ export const CMS_TABS: CmsTab[] = [
       { key: 'about_section_image', label: 'About Story Image', type: 'image', defaultVal: '/static/service-property.jpg' },
       { key: 'about_story_title', label: 'Story Heading', type: 'text', defaultVal: "Building Nigeria's Most Trusted Hospitality & Property Company" },
       { key: 'about_story_p1', label: 'Story Paragraph 1', type: 'textarea', defaultVal: 'Founded with a vision to redefine hospitality and real estate in Nigeria, Purecrest brings together industry expertise, innovation, and integrity to deliver exceptional experiences and lasting value.' },
-      { key: 'about_story_p2', label: 'Story Paragraph 2', type: 'textarea', defaultVal: 'From managing premium shortlets and serviced apartments across Nigeria to advising investors on real estate development, our team is dedicated to building trust, creating iconic spaces, and elevating every client experience.' },
+      { key: 'about_story_p2', label: 'Story Paragraph 2', type: 'textarea', defaultVal: 'From managing premium shortlets and serviced apartments across Nigeria to delivering quality real estate development and property management, our team is dedicated to building trust, creating iconic spaces, and elevating every client experience.' },
       { key: 'about_mission', label: 'Our Mission', type: 'textarea', defaultVal: 'To deliver exceptional hospitality experiences and property solutions that inspire trust, create lasting value, and elevate communities across Nigeria and beyond.' },
       { key: 'about_vision', label: 'Our Vision', type: 'textarea', defaultVal: 'To be the leading integrated hospitality and property company in West Africa — known for innovation, integrity, and the enduring quality of our spaces and service.' },
     ],
   },
   {
     id: 'invest',
-    label: 'Invest With Us',
+    label: 'Partnerships',
     icon: 'fa-chart-line',
     previewPath: '/invest',
-    description: 'Edit investment headline, thesis, and page messaging.',
+    description: 'Edit partnership headline and page messaging.',
     fields: [
-      { key: 'invest_hero_title', label: 'Hero Title', type: 'text', defaultVal: 'Invest With Purecrest' },
-      { key: 'invest_hero_subtitle', label: 'Hero Description', type: 'textarea', defaultVal: "Partner with Purecrest to access premium real estate and hospitality investment opportunities in Nigeria's growing market. We offer transparent structures, expert management, and attractive returns." },
-      { key: 'invest_why_heading', label: 'Why Invest Section Heading', type: 'text', defaultVal: 'Your Investment, Our Expertise' },
+      { key: 'invest_hero_title', label: 'Hero Title', type: 'text', defaultVal: 'Partner With Purecrest' },
+      { key: 'invest_hero_subtitle', label: 'Hero Description', type: 'textarea', defaultVal: "Partner with Purecrest for hospitality operations, property development, and management solutions across Nigeria's growing market." },
+      { key: 'invest_why_heading', label: 'Why Partner Section Heading', type: 'text', defaultVal: 'Your Property, Our Expertise' },
     ],
   },
   {
@@ -224,7 +224,7 @@ export const CMS_TABS: CmsTab[] = [
     description: 'Edit Contact page copy, WhatsApp, email, social links, and global footer text.',
     fields: [
       { key: 'contact_hero_title', label: 'Contact Page Title', type: 'text', defaultVal: 'Contact Us' },
-      { key: 'contact_hero_subtitle', label: 'Contact Page Subtitle', type: 'textarea', defaultVal: "We'd love to hear from you. Reach out for enquiries about our properties, hospitality services, or investment advisory." },
+      { key: 'contact_hero_subtitle', label: 'Contact Page Subtitle', type: 'textarea', defaultVal: "We'd love to hear from you. Reach out for enquiries about our properties, hospitality services, or Purecrest PMS." },
       { key: 'contact_office_intro', label: 'Contact Intro Copy', type: 'textarea', defaultVal: "Call us, chat on WhatsApp, or send a message — we're available to help you navigate your real estate and hospitality journey." },
       { key: 'contact_email', label: 'Public Contact Email', type: 'text', defaultVal: 'hello@purecrest.ng' },
       { key: 'whatsapp_number', label: 'WhatsApp Number', type: 'text', defaultVal: '+2349130403970' },
@@ -247,17 +247,17 @@ export function renderPmsMarketingSection(
     return ''
   }
 
-  const badge = escHtml(settings.pms_banner_badge || 'PURECREST HOTEL PMS')
-  const title = escHtml(settings.pms_banner_title || 'Get Your Hotel Property Management System')
+  const badge = escHtml(settings.pms_banner_badge || 'PURECREST PMS')
+  const title = escHtml(settings.pms_banner_title || 'Manage Your Property with Ease — Get Purecrest PMS')
   const subtitle = escHtml(
     settings.pms_banner_subtitle ||
       'Run your hotel, serviced apartments, or short-let portfolio effortlessly from one cloud platform. Automate reservations, front-desk check-ins, housekeeping, billing, OTA channel sync, and real-time revenue reporting.'
   )
-  const ctaText = escHtml(settings.pms_banner_cta_text || 'Launch Hotel PMS at pchpms.com')
-  const ctaUrl = escHtml(settings.pms_banner_cta_url || 'https://pchpms.com')
-  const secondaryText = escHtml(settings.pms_banner_secondary_text || 'Request a Guided Demo')
-  const secondaryUrl = escHtml(settings.pms_banner_secondary_url || '/contact?service=hospitality-software')
-  const pmsImage = settings.pms_banner_image || '/assets/aistudio/3C945DE4-8BB6-448E-8828-635AEAEE8958_d7ecfef0.png'
+  const ctaText = escHtml(settings.pms_banner_cta_text || 'Request PMS Demo')
+  const ctaUrl = escHtml(settings.pms_banner_cta_url || '/pms-demo')
+  const secondaryText = escHtml(settings.pms_banner_secondary_text || 'Contact Us')
+  const secondaryUrl = escHtml(settings.pms_banner_secondary_url || '/contact?service=pms')
+  const pmsImage = settings.pms_banner_image || '/assets/aistudio/765A8E25-3D1A-49A2-A568-AFBDD34B88E0_82913bb1.png'
 
   const features = [
     settings.pms_feature_1 || 'Front Desk, Reservations & Instant Check-In',
@@ -297,11 +297,11 @@ export function renderPmsMarketingSection(
               .join('')}
           </div>
           <div style="display:flex; gap:14px; flex-wrap:wrap; align-items:center;">
-            <a href="${ctaUrl}" target="_blank" rel="noopener noreferrer"
+            <a href="${ctaUrl}" ${/^https?:\/\//i.test(settings.pms_banner_cta_url || '') ? 'target="_blank" rel="noopener noreferrer"' : ''}
               style="display:inline-flex; align-items:center; gap:10px; padding:14px 28px; background:var(--gold); color:#0B1F3A; border-radius:6px; font-family:'Plus Jakarta Sans',sans-serif; font-size:0.88rem; font-weight:700; text-decoration:none; letter-spacing:0.02em; transition:opacity 0.2s;"
               onmouseover="this.style.opacity='0.9'" onmouseout="this.style.opacity='1'">
               <span>${ctaText}</span>
-              <i class="fas fa-arrow-up-right-from-square" style="font-size:0.78rem;"></i>
+              <i class="fas fa-arrow-right" style="font-size:0.78rem;"></i>
             </a>
             <a href="${secondaryUrl}"
               style="display:inline-flex; align-items:center; gap:8px; padding:14px 24px; background:transparent; color:#fff; border:1.5px solid rgba(255,255,255,0.35); border-radius:6px; font-family:'Plus Jakarta Sans',sans-serif; font-size:0.86rem; font-weight:600; text-decoration:none; transition:border-color 0.2s;"
@@ -313,18 +313,17 @@ export function renderPmsMarketingSection(
 
         <!-- Right: Product Card Preview -->
         <div style="background:rgba(255,255,255,0.04); border:1px solid rgba(201,168,76,0.28); border-radius:14px; overflow:hidden;">
-          <div style="position:relative; height:220px; overflow:hidden; background:#09182E;">
-            <img src="${escHtml(pmsImage)}" alt="PureCrest Hotel Property Management System — pchpms.com" style="width:100%; height:100%; object-fit:cover; display:block;" onerror="this.style.display='none'" />
-            <div style="position:absolute; inset:0; background:linear-gradient(to top, rgba(7,20,38,0.92) 0%, rgba(7,20,38,0.18) 65%);"></div>
-            <div style="position:absolute; bottom:16px; left:20px; right:20px; display:flex; align-items:center; justify-content:space-between; gap:12px;">
-              <div>
-                <p style="font-family:'Plus Jakarta Sans',sans-serif; font-size:0.68rem; font-weight:700; letter-spacing:0.14em; text-transform:uppercase; color:var(--gold); margin:0 0 2px;">CLOUD HOSPITALITY PLATFORM</p>
-                <p style="font-family:'DM Serif Display',serif; font-size:1.35rem; color:#fff; margin:0;">pchpms.com</p>
-              </div>
-              <a href="${ctaUrl}" target="_blank" rel="noopener noreferrer" style="padding:8px 14px; background:rgba(201,168,76,0.2); border:1px solid rgba(201,168,76,0.5); color:var(--gold); border-radius:6px; font-family:'Plus Jakarta Sans',sans-serif; font-size:0.75rem; font-weight:700; text-decoration:none; white-space:nowrap;">
-                Visit Site <i class="fas fa-arrow-right" style="font-size:0.65rem; margin-left:4px;"></i>
-              </a>
+          <div style="position:relative; aspect-ratio:16/10; overflow:hidden; background:#09182E;">
+            <img src="${escHtml(pmsImage)}" alt="Purecrest PMS Hotel &amp; Property Management System" style="width:100%; height:100%; object-fit:cover; display:block;" onerror="this.style.display='none'" />
+          </div>
+          <div style="padding:18px 22px; display:flex; align-items:center; justify-content:space-between; gap:12px; border-top:1px solid rgba(255,255,255,0.08);">
+            <div>
+              <p style="font-family:'Plus Jakarta Sans',sans-serif; font-size:0.68rem; font-weight:700; letter-spacing:0.14em; text-transform:uppercase; color:var(--gold); margin:0 0 2px;">PURECREST PMS</p>
+              <p style="font-family:'DM Serif Display',serif; font-size:1.2rem; color:#fff; margin:0;">pchpms.com</p>
             </div>
+            <a href="/pms-demo" style="padding:8px 14px; background:rgba(201,168,76,0.2); border:1px solid rgba(201,168,76,0.5); color:var(--gold); border-radius:6px; font-family:'Plus Jakarta Sans',sans-serif; font-size:0.75rem; font-weight:700; text-decoration:none; white-space:nowrap;">
+              Book Demo <i class="fas fa-arrow-right" style="font-size:0.65rem; margin-left:4px;"></i>
+            </a>
           </div>
           <div style="padding:20px 22px; display:grid; grid-template-columns:repeat(3,1fr); gap:12px; border-top:1px solid rgba(255,255,255,0.08);">
             <div>
