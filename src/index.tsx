@@ -538,11 +538,13 @@ app.get('/admin/dashboard', async (c) => {
   let stats = { properties: 0, featured: 0, shortlets: 0, inquiries: 0, agents: 0, bookings: 0, blogs: 0, tours: 0, submissions: 0, propertyRequests: 0 }
   let recentProperties: any[] = []
   let recentInquiries: any[] = []
+  let settings: Record<string, string> = {}
+  let shortletsWithRooms: any[] = []
 
   try {
     const p = await db.prepare(`SELECT COUNT(*) as c FROM properties WHERE status='active'`).first() as any
     const f = await db.prepare(`SELECT COUNT(*) as c FROM properties WHERE is_featured=1`).first() as any
-    const sl = await db.prepare(`SELECT COUNT(*) as c FROM properties WHERE category='short-let' AND status='active'`).first() as any
+    const sl = await db.prepare(`SELECT COUNT(*) as c FROM properties WHERE (LOWER(TRIM(COALESCE(category,''))) IN ('short-let','shortlet','short let') OR LOWER(COALESCE(title,'')) LIKE '%richgate%') AND status='active'`).first() as any
     const i = await db.prepare(`SELECT COUNT(*) as c FROM inquiries WHERE status='new'`).first() as any
     const ag = await db.prepare(`SELECT COUNT(*) as c FROM agents WHERE status='active'`).first() as any
     const b = await db.prepare(`SELECT COUNT(*) as c FROM bookings`).first() as any
@@ -552,15 +554,58 @@ app.get('/admin/dashboard', async (c) => {
     let preq = { c: 0 }
     try { preq = await db.prepare(`SELECT COUNT(*) as c FROM property_requests WHERE status='new'`).first() as any || { c: 0 } } catch(_) {}
     stats = { properties: p?.c||0, featured: f?.c||0, shortlets: sl?.c||0, inquiries: i?.c||0, agents: ag?.c||0, bookings: b?.c||0, blogs: bl?.c||0, tours: vt?.c||0, submissions: sub?.c||0, propertyRequests: preq?.c||0 }
-
-    const pr = await db.prepare(`SELECT * FROM properties ORDER BY created_at DESC LIMIT 10`).all()
-    recentProperties = (pr.results || []) as any[]
-
-    const inq = await db.prepare(`SELECT * FROM inquiries ORDER BY created_at DESC LIMIT 10`).all()
-    recentInquiries = (inq.results || []) as any[]
   } catch (e) {}
 
-  return c.html(adminDashboardPage(stats, recentProperties, recentInquiries))
+  try {
+    const pr = await db.prepare(`SELECT * FROM properties ORDER BY created_at DESC LIMIT 10`).all()
+    recentProperties = (pr.results || []) as any[]
+  } catch (_) {}
+
+  try {
+    const inq = await db.prepare(`SELECT * FROM inquiries ORDER BY created_at DESC LIMIT 10`).all()
+    recentInquiries = (inq.results || []) as any[]
+  } catch (_) {}
+
+  try {
+    settings = await getSiteSettings(db)
+  } catch (_) {}
+
+  try {
+    const slRows = (await db.prepare(
+      `SELECT * FROM properties
+       WHERE LOWER(TRIM(COALESCE(category,''))) IN ('short-let','shortlet','short let')
+          OR LOWER(COALESCE(title,'')) LIKE '%richgate%'
+          OR listing_id = 'richgate-apartments-enugu'
+       ORDER BY is_featured DESC, created_at DESC LIMIT 30`
+    ).all()).results || []
+    for (const sProp of slRows as any[]) {
+      let rooms: any[] = []
+      try {
+        rooms = ((await db.prepare(`SELECT * FROM property_rooms WHERE property_id = ? ORDER BY sort_order ASC, id ASC`).bind(sProp.id).all()).results || []) as any[]
+      } catch (_) {}
+      const enrichedRooms = []
+      for (const rm of rooms) {
+        let rmImgs = getRoomImages(rm)
+        if (!rmImgs.length) {
+          try {
+            const pri = (await db.prepare(`SELECT image_url FROM property_room_images WHERE room_id = ? ORDER BY is_cover DESC, sort_order ASC`).bind(rm.id).all()).results || []
+            rmImgs = pri.map((x: any) => String(x.image_url || '').replace('/src/assets/images/', '/assets/images/')).filter(Boolean)
+          } catch (_) {}
+        }
+        enrichedRooms.push({
+          ...rm,
+          parsed_images: rmImgs,
+        })
+      }
+      shortletsWithRooms.push({
+        ...sProp,
+        parsed_images: getImages(sProp),
+        rooms: enrichedRooms,
+      })
+    }
+  } catch (e) {}
+
+  return c.html(adminDashboardPage(stats, recentProperties, recentInquiries, settings, shortletsWithRooms))
 })
 
 app.get('/admin/properties', async (c) => {
@@ -596,8 +641,11 @@ app.get('/admin/properties/:id/edit', async (c) => {
   const id = c.req.param('id')
   const saved = c.req.query('saved') === '1'
   try {
-    const property = await db.prepare(`SELECT * FROM properties WHERE id = ?`).bind(id).first()
-    const videos = (await db.prepare(`SELECT * FROM property_videos WHERE property_id = ? ORDER BY sort_order`).bind(id).all()).results || []
+    const property = await db.prepare(`SELECT * FROM properties WHERE id = ?`).bind(id).first() as any
+    const lid = String(property?.listing_id || '').trim()
+    const videos = lid
+      ? ((await db.prepare(`SELECT * FROM property_videos WHERE property_id = ? OR (property_listing_id != '' AND property_listing_id = ?) ORDER BY sort_order, id`).bind(id, lid).all()).results || [])
+      : ((await db.prepare(`SELECT * FROM property_videos WHERE property_id = ? ORDER BY sort_order, id`).bind(id).all()).results || [])
     let rooms: any[] = []
     try {
       rooms = (await db.prepare(`SELECT * FROM property_rooms WHERE property_id = ? ORDER BY sort_order ASC, id ASC`).bind(id).all()).results || []
@@ -678,6 +726,32 @@ function firstStr(v: any): string {
   return String(Array.isArray(v) ? (v[0] ?? '') : (v ?? ''))
 }
 
+function inferImageMime(file: any): string {
+  const raw = String(file?.type || '').toLowerCase().trim()
+  if (raw.startsWith('image/')) return raw
+  const name = String(file?.name || '').toLowerCase()
+  if (name.endsWith('.png')) return 'image/png'
+  if (name.endsWith('.webp')) return 'image/webp'
+  if (name.endsWith('.gif')) return 'image/gif'
+  if (name.endsWith('.avif')) return 'image/avif'
+  if (name.endsWith('.svg')) return 'image/svg+xml'
+  if (/\.(jpg|jpeg|jpe|jfif|heic|heif)$/i.test(name)) return 'image/jpeg'
+  return ''
+}
+
+function inferVideoMime(file: any): string {
+  const raw = String(file?.type || '').toLowerCase().trim()
+  if (raw.startsWith('video/')) return raw === 'video/quicktime' ? 'video/mp4' : raw
+  const name = String(file?.name || '').toLowerCase()
+  if (name.endsWith('.mp4') || name.endsWith('.m4v')) return 'video/mp4'
+  if (name.endsWith('.mov')) return 'video/mp4'
+  if (name.endsWith('.webm')) return 'video/webm'
+  if (name.endsWith('.ogg') || name.endsWith('.ogv')) return 'video/ogg'
+  if (name.endsWith('.avi')) return 'video/x-msvideo'
+  if (name.endsWith('.mkv')) return 'video/x-matroska'
+  return ''
+}
+
 function normalizeBlobBytes(blob: any): Uint8Array | null {
   if (!blob) return null
   if (blob instanceof Uint8Array) return blob
@@ -699,6 +773,95 @@ function bytesToBase64(bytes: Uint8Array): string {
   return btoa(binary)
 }
 
+function buildRangeBinaryResponse(bytes: Uint8Array, mimeType: string, rangeHeader?: string): Response {
+  const total = bytes.byteLength
+  const baseHeaders: Record<string, string> = {
+    'Content-Type': mimeType || 'application/octet-stream',
+    'Accept-Ranges': 'bytes',
+    'Cache-Control': 'public, max-age=300, stale-while-revalidate=60',
+  }
+  if (rangeHeader && rangeHeader.startsWith('bytes=')) {
+    const m = rangeHeader.replace('bytes=', '').trim().match(/^(\d*)-(\d*)$/)
+    if (m) {
+      let start = m[1] ? parseInt(m[1], 10) : 0
+      let end = m[2] ? parseInt(m[2], 10) : total - 1
+      if (!m[1] && m[2]) {
+        start = Math.max(0, total - parseInt(m[2], 10))
+        end = total - 1
+      }
+      if (isNaN(start) || start < 0) start = 0
+      if (isNaN(end) || end >= total) end = total - 1
+      if (start > end || start >= total) {
+        return new Response(null, { status: 416, headers: { 'Content-Range': `bytes */${total}` } })
+      }
+      const slice = bytes.subarray(start, end + 1)
+      return new Response(slice as unknown as BodyInit, {
+        status: 206,
+        headers: {
+          ...baseHeaders,
+          'Content-Range': `bytes ${start}-${end}/${total}`,
+          'Content-Length': String(slice.byteLength),
+        },
+      })
+    }
+  }
+  return new Response(bytes as unknown as BodyInit, {
+    status: 200,
+    headers: {
+      ...baseHeaders,
+      'Content-Length': String(total),
+    },
+  })
+}
+
+async function ensureMediaChunksTable(db: D1Database): Promise<void> {
+  try {
+    await db.prepare(
+      `CREATE TABLE IF NOT EXISTS media_chunks (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        media_id INTEGER NOT NULL,
+        chunk_index INTEGER NOT NULL,
+        data BLOB NOT NULL
+      )`
+    ).run()
+    await db.prepare(`CREATE INDEX IF NOT EXISTS idx_media_chunks_media ON media_chunks(media_id, chunk_index)`).run()
+  } catch (_) {}
+}
+
+async function resolveAndPreserveImages(
+  db: D1Database,
+  incomingUrls: string[],
+  table: 'properties' | 'property_rooms',
+  recordId: number | string | null
+): Promise<string[]> {
+  let existingArr: string[] = []
+  if (recordId) {
+    try {
+      const row = await db.prepare(`SELECT images FROM ${table} WHERE id = ?`).bind(recordId).first() as any
+      if (row?.images) {
+        const parsed = JSON.parse(row.images)
+        if (Array.isArray(parsed)) existingArr = parsed.map((x: any) => String(x || ''))
+      }
+    } catch (_) {}
+  }
+  const proxyPrefix = table === 'properties' ? '/api/property-img/' : '/api/room-img/'
+  return incomingUrls
+    .map((raw) => {
+      const u = String(raw || '').trim()
+      if (!u || u.startsWith('blob:')) return ''
+      if (u.startsWith(proxyPrefix)) {
+        const parts = u.slice(proxyPrefix.length).split('/')
+        const idx = parseInt(parts[1] || '-1', 10)
+        if (!isNaN(idx) && idx >= 0 && idx < existingArr.length && existingArr[idx]) {
+          return existingArr[idx]
+        }
+        return ''
+      }
+      return u.replace('/src/assets/images/', '/assets/images/')
+    })
+    .filter(Boolean)
+}
+
 async function saveImageToMediaUploads(
   db: D1Database,
   file: any,
@@ -707,14 +870,14 @@ async function saveImageToMediaUploads(
   if (!file || typeof file === 'string' || !file.size) {
     return { ok: false, error: 'No image file received.' }
   }
-  const mime = String(file.type || 'image/jpeg')
-  if (!mime.startsWith('image/')) {
+  const mime = inferImageMime(file)
+  if (!mime) {
     return { ok: false, error: 'Invalid file type. Please upload an image file (JPG, PNG, WebP, GIF).' }
   }
   const buffer = await file.arrayBuffer()
   const bytes = new Uint8Array(buffer)
-  if (bytes.byteLength > 920 * 1024) {
-    return { ok: false, error: 'Image exceeds 920 KB after optimization. Please compress or choose a smaller image.' }
+  if (bytes.byteLength > 1800 * 1024) {
+    return { ok: false, error: 'Image exceeds 1.8 MB after optimization. Please compress or choose a smaller image.' }
   }
   const uploaderType = opts?.uploaderType || 'admin'
   const propertyIdNum = opts?.propertyId ?? null
@@ -733,7 +896,7 @@ async function saveImageToMediaUploads(
     } catch (_) {}
     return { ok: true, mediaId, url: mediaUrl, size: bytes.byteLength }
   } catch (e: any) {
-    if (bytes.byteLength <= 650 * 1024) {
+    if (bytes.byteLength <= 700 * 1024) {
       try {
         const dataUrl = `data:${mime};base64,${bytesToBase64(bytes)}`
         const mr = await db.prepare(
@@ -751,11 +914,12 @@ async function saveImageToMediaUploads(
 }
 
 // ============================================================
-// MEDIA STREAMING — serves uploaded images/videos by lightweight /api/media/:id URL
+// MEDIA STREAMING — serves uploaded images/videos by lightweight /api/media/:id URL (with HTTP Range)
 // ============================================================
 app.get('/api/media/:id', async (c) => {
   const db = c.env.DB
   const id = c.req.param('id')
+  const rangeHeader = c.req.header('range') || c.req.header('Range') || ''
   try {
     let row: any = null
     try {
@@ -765,20 +929,40 @@ app.get('/api/media/:id', async (c) => {
     }
     if (!row) return c.text('Media not found', 404)
 
-    // Serve directly from binary BLOB column in SQLite/D1 when available
+    // 1. Serve directly from binary BLOB column in SQLite/D1 when available
     const blobBytes = normalizeBlobBytes(row.image_blob)
     if (blobBytes && blobBytes.byteLength > 0) {
-      return new Response(blobBytes as unknown as BodyInit, {
-        status: 200,
-        headers: {
-          'Content-Type': row.mime_type || 'application/octet-stream',
-          'Cache-Control': 'public, max-age=31536000, immutable',
-        },
-      })
+      return buildRangeBinaryResponse(blobBytes, row.mime_type || 'application/octet-stream', rangeHeader)
     }
+
+    // 2. Serve assembled multi-chunk binary BLOBs (for uploaded videos > 1.5 MB)
+    try {
+      const chunkRows = (await db.prepare(`SELECT data FROM media_chunks WHERE media_id = ? ORDER BY chunk_index ASC`).bind(id).all()).results || []
+      if (chunkRows.length > 0) {
+        const parts: Uint8Array[] = []
+        let totalLen = 0
+        for (const ch of chunkRows as any[]) {
+          const b = normalizeBlobBytes(ch.data)
+          if (b && b.byteLength > 0) {
+            parts.push(b)
+            totalLen += b.byteLength
+          }
+        }
+        if (totalLen > 0) {
+          const combined = new Uint8Array(totalLen)
+          let offset = 0
+          for (const p of parts) {
+            combined.set(p, offset)
+            offset += p.byteLength
+          }
+          return buildRangeBinaryResponse(combined, row.mime_type || 'video/mp4', rangeHeader)
+        }
+      }
+    } catch (_) {}
 
     if (!row.file_url) return c.text('Media not found', 404)
     const fileUrl = String(row.file_url)
+    if (fileUrl === `/api/media/${id}`) return c.text('Media empty', 404)
     if (fileUrl.startsWith('http://') || fileUrl.startsWith('https://') || fileUrl.startsWith('/')) {
       return c.redirect(fileUrl, 302)
     }
@@ -790,21 +974,72 @@ app.get('/api/media/:id', async (c) => {
     for (let i = 0; i < binStr.length; i++) {
       bytes[i] = binStr.charCodeAt(i)
     }
-    return new Response(bytes, {
-      status: 200,
-      headers: {
-        'Content-Type': mimeType,
-        'Cache-Control': 'public, max-age=31536000, immutable',
-      },
-    })
+    return buildRangeBinaryResponse(bytes, mimeType, rangeHeader)
   } catch (e: any) {
     console.error('Media stream error:', e?.message || e)
     return c.text('Media error', 500)
   }
 })
 
+// Stream legacy embedded base64 property/room images as binary responses instead of bloating HTML payloads
+function streamDataUrlResponse(dataUrl: string): Response | null {
+  const match = String(dataUrl || '').match(/^data:([^;]+);base64,(.+)$/)
+  if (!match) return null
+  const mimeType = match[1] || 'image/jpeg'
+  const binStr = atob(match[2])
+  const bytes = new Uint8Array(binStr.length)
+  for (let i = 0; i < binStr.length; i++) bytes[i] = binStr.charCodeAt(i)
+  return new Response(bytes, {
+    status: 200,
+    headers: {
+      'Content-Type': mimeType,
+      'Cache-Control': 'public, max-age=86400',
+    },
+  })
+}
+
+app.get('/api/property-img/:id/:idx', async (c) => {
+  const db = c.env.DB
+  const id = c.req.param('id')
+  const idx = parseInt(c.req.param('idx') || '0')
+  try {
+    const row = await db.prepare(`SELECT images FROM properties WHERE id = ?`).bind(id).first() as any
+    if (!row) return c.text('Not found', 404)
+    const arr = JSON.parse(row.images || '[]')
+    const url = Array.isArray(arr) ? String(arr[idx] || '') : ''
+    if (!url || url.startsWith('/api/property-img/')) return c.text('Not found', 404)
+    if (url.startsWith('/') || url.startsWith('http://') || url.startsWith('https://')) {
+      return c.redirect(url.replace('/src/assets/images/', '/assets/images/'), 302)
+    }
+    const resp = streamDataUrlResponse(url)
+    return resp || c.text('Invalid image', 404)
+  } catch {
+    return c.text('Error', 500)
+  }
+})
+
+app.get('/api/room-img/:id/:idx', async (c) => {
+  const db = c.env.DB
+  const id = c.req.param('id')
+  const idx = parseInt(c.req.param('idx') || '0')
+  try {
+    const row = await db.prepare(`SELECT images FROM property_rooms WHERE id = ?`).bind(id).first() as any
+    if (!row) return c.text('Not found', 404)
+    const arr = JSON.parse(row.images || '[]')
+    const url = Array.isArray(arr) ? String(arr[idx] || '') : ''
+    if (!url || url.startsWith('/api/room-img/')) return c.text('Not found', 404)
+    if (url.startsWith('/') || url.startsWith('http://') || url.startsWith('https://')) {
+      return c.redirect(url.replace('/src/assets/images/', '/assets/images/'), 302)
+    }
+    const resp = streamDataUrlResponse(url)
+    return resp || c.text('Invalid image', 404)
+  } catch {
+    return c.text('Error', 500)
+  }
+})
+
 // ============================================================
-// IMAGE UPLOAD — max 10 MB, stored as BLOB + data URL in media_uploads
+// IMAGE UPLOAD — max 10 MB client / 1.8 MB optimized, stored as BLOB in media_uploads
 // Supports property_id, room_id, and replace_index for instant DB sync
 // ============================================================
 app.post('/api/upload-image', async (c) => {
@@ -812,8 +1047,8 @@ app.post('/api/upload-image', async (c) => {
   const db = c.env.DB
   try {
     let body: any
-    try { body = await c.req.parseBody() } catch(pe) { return c.json({ success: false, error: 'Could not parse request body' }) }
-    const file = Array.isArray(body['image']) ? body['image'][0] : body['image'] as File | null
+    try { body = await c.req.parseBody() } catch(pe) { return c.json({ success: false, error: 'Could not parse request body' }, 400) }
+    const file = (Array.isArray(body['image']) ? body['image'][0] : body['image']) as File | null
     const propertyIdRaw = firstStr(body['property_id']).trim()
     const roomIdRaw = firstStr(body['room_id']).trim()
     const propertyIdNum = propertyIdRaw && !isNaN(parseInt(propertyIdRaw)) ? parseInt(propertyIdRaw) : null
@@ -823,7 +1058,8 @@ app.post('/api/upload-image', async (c) => {
     if (!file || typeof file === 'string' || !file.size) {
       return c.json({ success: false, error: 'No image file received. Make sure you are posting a multipart/form-data request with field name "image".' }, 400)
     }
-    if (!file.type || !file.type.startsWith('image/')) {
+    const mime = inferImageMime(file)
+    if (!mime) {
       return c.json({ success: false, error: 'Invalid file type. Please upload an image file (JPG, PNG, WebP, GIF).' }, 400)
     }
     const saved = await saveImageToMediaUploads(db, file, {
@@ -884,7 +1120,7 @@ app.post('/api/upload-image', async (c) => {
     return c.json({ success: true, url: mediaUrl, media_id: mediaId, images: updatedImages })
   } catch (e: any) {
     console.error('Image upload error:', e?.message || e)
-    return c.json({ success: false, error: 'Upload failed: ' + (e?.message || String(e)) })
+    return c.json({ success: false, error: 'Upload failed: ' + (e?.message || String(e)) }, 500)
   }
 })
 
@@ -896,10 +1132,17 @@ app.post('/api/properties/:id/images/sync', async (c) => {
   try {
     const body = await c.req.json()
     const raw = Array.isArray(body.images) ? body.images : []
-    const images = raw.map((u: any) => String(u || '').trim()).filter((u: string) => Boolean(u) && !u.startsWith('blob:'))
+    const images = await resolveAndPreserveImages(db, raw, 'properties', id)
     await db.prepare(`UPDATE properties SET images = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?`)
       .bind(JSON.stringify(images), id).run()
-    return c.json({ success: true, images })
+    for (const u of images) {
+      const m = u.match(/^\/api\/media\/(\d+)$/)
+      if (m) {
+        await db.prepare(`UPDATE media_uploads SET property_id = ? WHERE id = ? AND property_id IS NULL`).bind(id, parseInt(m[1], 10)).run().catch(() => {})
+      }
+    }
+    const displayImages = images.map((u, idx) => u.startsWith('data:image/') ? `/api/property-img/${id}/${idx}` : u)
+    return c.json({ success: true, images: displayImages })
   } catch (e: any) {
     return c.json({ success: false, error: e?.message || 'Failed to sync images' })
   }
@@ -914,7 +1157,7 @@ app.post('/api/rooms/:id/images/sync', async (c) => {
   try {
     const body = await c.req.json()
     const raw = Array.isArray(body.images) ? body.images : []
-    const images = raw.map((u: any) => String(u || '').trim()).filter((u: string) => Boolean(u) && !u.startsWith('blob:'))
+    const images = await resolveAndPreserveImages(db, raw, 'property_rooms', roomId)
     const room = await db.prepare(`SELECT property_id FROM property_rooms WHERE id = ?`).bind(roomId).first() as any
     await db.prepare(`UPDATE property_rooms SET images = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?`)
       .bind(JSON.stringify(images), roomId).run()
@@ -927,9 +1170,13 @@ app.post('/api/rooms/:id/images/sync', async (c) => {
         await db.prepare(
           `INSERT INTO property_room_images (property_id, room_id, media_id, image_url, is_cover, sort_order) VALUES (?,?,?,?,?,?)`
         ).bind(room?.property_id || 0, roomId, mediaId, url, i === 0 ? 1 : 0, i).run()
+        if (mediaId) {
+          await db.prepare(`UPDATE media_uploads SET property_id = ?, room_id = ? WHERE id = ?`).bind(room?.property_id || null, roomId, mediaId).run().catch(() => {})
+        }
       }
     } catch (_) {}
-    return c.json({ success: true, images })
+    const displayImages = images.map((u, idx) => u.startsWith('data:image/') ? `/api/room-img/${roomId}/${idx}` : u)
+    return c.json({ success: true, images: displayImages })
   } catch (e: any) {
     return c.json({ success: false, error: e?.message || 'Failed to sync room images' })
   }
@@ -1083,25 +1330,26 @@ app.post('/api/rooms/:id/delete', async (c) => {
 })
 
 // ============================================================
-// VIDEO UPLOAD — supports direct file (<=10 MB) or external URL
+// VIDEO UPLOAD — supports direct file (up to 10 MB via chunked D1 BLOBs) or external URL
 // ============================================================
 app.post('/api/upload-video', async (c) => {
   if (!hasAdminCookie(c)) return c.json({ success: false, error: 'Unauthorized' }, 401)
   const db = c.env.DB
   try {
     let body: any
-    try { body = await c.req.parseBody() } catch(pe) { return c.json({ success: false, error: 'Could not parse request body' }) }
-    const file = body['video'] as File | null
-    const videoUrl = (body['video_url'] as string || '').trim()
-    const propertyId = (body['property_id'] as string || '').trim()
-    const listingId  = (body['listing_id']  as string || '').trim()
-    const title = (body['title'] as string || 'Property Video').trim() || 'Property Video'
+    try { body = await c.req.parseBody() } catch(pe) { return c.json({ success: false, error: 'Could not parse request body' }, 400) }
+    const rawFile = body['video']
+    const file = (Array.isArray(rawFile) ? rawFile[0] : rawFile) as File | null
+    const videoUrl = firstStr(body['video_url']).trim()
+    const propertyId = firstStr(body['property_id']).trim()
+    const listingId  = firstStr(body['listing_id']).trim()
+    const title = firstStr(body['title']).trim() || 'Property Video'
     const pid = (propertyId && !isNaN(parseInt(propertyId))) ? parseInt(propertyId) : null
 
     if (videoUrl) {
       let finalUrl = videoUrl
       let mimeType = 'video/external'
-      const ytMatch = videoUrl.match(/(?:youtube\.com\/(?:watch\?v=|embed\/|shorts\/)|youtu\.be\/)([a-zA-Z0-9_-]{11})/)
+      const ytMatch = videoUrl.match(/(?:youtube\.com\/(?:watch\?v=|embed\/|shorts\/|live\/)|youtu\.be\/)([a-zA-Z0-9_-]{11})/)
       if (ytMatch) {
         finalUrl = `https://www.youtube.com/embed/${ytMatch[1]}`
         mimeType = 'video/youtube'
@@ -1116,57 +1364,78 @@ app.post('/api/upload-video', async (c) => {
       ).bind(pid, listingId || '', finalUrl, title, 0, mimeType).run()
       try {
         await db.prepare(
-          `INSERT INTO media_uploads (uploader_type, file_name, file_type, mime_type, file_url, file_size) VALUES ('admin',?,?,?,?,?)`
-        ).bind(title, 'video', mimeType, finalUrl, 0).run()
+          `INSERT INTO media_uploads (uploader_type, property_id, file_name, file_type, mime_type, file_url, file_size) VALUES ('admin',?,?,?,?,?,?)`
+        ).bind(pid, title, 'video', mimeType, finalUrl, 0).run()
       } catch(_) {}
       return c.json({ success: true, video_id: result.meta.last_row_id, url: finalUrl, type: mimeType.split('/')[1] })
     }
 
     if (!file || typeof file === 'string' || !file.size) {
-      return c.json({ success: false, error: 'No video file or URL provided. Please select a video file or paste a YouTube/Vimeo URL.' })
+      return c.json({ success: false, error: 'No video file or URL provided. Please select a video file or paste a YouTube/Vimeo URL.' }, 400)
     }
-    if (!file.type.startsWith('video/')) {
-      return c.json({ success: false, error: 'Invalid file type. Please upload a video file (MP4, MOV, WebM).' })
+    const videoMime = inferVideoMime(file)
+    if (!videoMime) {
+      return c.json({ success: false, error: 'Invalid file type. Please upload a video file (MP4, MOV, WebM).' }, 400)
     }
-    const maxSize = 900 * 1024 // 900 KB D1 upload ceiling
+    const maxSize = 10 * 1024 * 1024 // 10 MB (chunked automatically above 1.2 MB for D1)
     if (file.size > maxSize) {
       return c.json({
         success: false,
-        error: `Video file (${(file.size/1024).toFixed(0)} KB) exceeds 900 KB database upload limit. Paste a YouTube or Vimeo link instead.`
+        error: `Video file (${(file.size/1024/1024).toFixed(1)} MB) exceeds 10 MB direct upload limit. Paste a YouTube or Vimeo link instead.`
       }, 400)
     }
     const buffer = await file.arrayBuffer()
     const bytes = new Uint8Array(buffer)
+    const fileName = String(file.name || title || 'video-upload')
     let mediaId: number | null = null
-    try {
-      const mr = await db.prepare(
-        `INSERT INTO media_uploads (uploader_type, file_name, file_type, mime_type, file_url, image_blob, file_size) VALUES ('admin',?,?,?,?,?,?)`
-      ).bind(file.name || 'video-upload', 'video', file.type, '', bytes, bytes.byteLength).run()
-      mediaId = (mr.meta.last_row_id ?? null) as number | null
-      if (mediaId) {
-        await db.prepare(`UPDATE media_uploads SET file_url = ? WHERE id = ?`).bind(`/api/media/${mediaId}`, mediaId).run()
-      }
-    } catch {
+
+    if (bytes.byteLength <= 1200 * 1024) {
       try {
-        const dataUrl = `data:${file.type};base64,${bytesToBase64(bytes)}`
         const mr = await db.prepare(
-          `INSERT INTO media_uploads (uploader_type, file_name, file_type, mime_type, file_url, file_size) VALUES ('admin',?,?,?,?,?)`
-        ).bind(file.name || 'video-upload', 'video', file.type, dataUrl, bytes.byteLength).run()
-        mediaId = (mr.meta.last_row_id ?? null) as number | null
-      } catch(_) {}
+          `INSERT INTO media_uploads (uploader_type, property_id, file_name, file_type, mime_type, file_url, image_blob, file_size) VALUES ('admin',?,?,?,?,?,?,?)`
+        ).bind(pid, fileName, 'video', videoMime, '', bytes, bytes.byteLength).run()
+        mediaId = Number(mr.meta.last_row_id || 0) || null
+        if (mediaId) {
+          await db.prepare(`UPDATE media_uploads SET file_url = ? WHERE id = ?`).bind(`/api/media/${mediaId}`, mediaId).run()
+        }
+      } catch (_) {
+        mediaId = null
+      }
     }
-    const storedUrl = mediaId ? `/api/media/${mediaId}` : `data:${file.type};base64,${bytesToBase64(bytes)}`
+
+    if (!mediaId) {
+      // Store as D1-safe 750 KB binary chunks in media_chunks
+      await ensureMediaChunksTable(db)
+      const mr = await db.prepare(
+        `INSERT INTO media_uploads (uploader_type, property_id, file_name, file_type, mime_type, file_url, file_size) VALUES ('admin',?,?,?,?,?,?)`
+      ).bind(pid, fileName, 'video', videoMime, '', bytes.byteLength).run()
+      mediaId = Number(mr.meta.last_row_id || 0) || null
+      if (!mediaId) {
+        return c.json({ success: false, error: 'Could not allocate video record in database.' }, 500)
+      }
+      const CHUNK_SIZE = 750 * 1024
+      let chunkIndex = 0
+      for (let off = 0; off < bytes.byteLength; off += CHUNK_SIZE) {
+        const slice = bytes.subarray(off, Math.min(off + CHUNK_SIZE, bytes.byteLength))
+        await db.prepare(`INSERT INTO media_chunks (media_id, chunk_index, data) VALUES (?,?,?)`)
+          .bind(mediaId, chunkIndex, slice).run()
+        chunkIndex++
+      }
+      await db.prepare(`UPDATE media_uploads SET file_url = ? WHERE id = ?`).bind(`/api/media/${mediaId}`, mediaId).run()
+    }
+
+    const storedUrl = `/api/media/${mediaId}`
     const result = await db.prepare(
       `INSERT INTO property_videos (property_id, property_listing_id, video_url, title, file_size, mime_type) VALUES (?,?,?,?,?,?)`
-    ).bind(pid, listingId || '', storedUrl, title, file.size, file.type).run()
-    return c.json({ success: true, video_id: result.meta.last_row_id, url: storedUrl, type: 'upload' })
+    ).bind(pid, listingId || '', storedUrl, title, bytes.byteLength, videoMime).run()
+    return c.json({ success: true, video_id: result.meta.last_row_id, media_id: mediaId, url: storedUrl, type: 'upload' })
   } catch (e: any) {
     console.error('Video upload error:', e?.message || e)
     const msg = String(e?.message || 'Upload failed')
     if (msg.includes('too large') || msg.includes('D1_ERROR') || msg.includes('string too long')) {
-      return c.json({ success: false, error: 'Video data too large for database. Please use a YouTube or Vimeo URL instead.' })
+      return c.json({ success: false, error: 'Video data exceeded database limit. Please use a shorter clip (< 10 MB) or paste a YouTube/Vimeo URL.' }, 400)
     }
-    return c.json({ success: false, error: msg })
+    return c.json({ success: false, error: msg }, 500)
   }
 })
 
@@ -1176,7 +1445,15 @@ app.post('/api/videos/:id/delete', async (c) => {
   const db = c.env.DB
   const id = c.req.param('id')
   try {
+    const vid = await db.prepare(`SELECT video_url FROM property_videos WHERE id = ?`).bind(id).first() as any
     await db.prepare(`DELETE FROM property_videos WHERE id = ?`).bind(id).run()
+    const vUrl = String(vid?.video_url || '')
+    const m = vUrl.match(/^\/api\/media\/(\d+)$/)
+    if (m) {
+      const mid = parseInt(m[1], 10)
+      try { await db.prepare(`DELETE FROM media_chunks WHERE media_id = ?`).bind(mid).run() } catch (_) {}
+      try { await db.prepare(`DELETE FROM media_uploads WHERE id = ?`).bind(mid).run() } catch (_) {}
+    }
     return c.json({ success: true })
   } catch (e) {
     return c.json({ success: false })
@@ -1238,7 +1515,13 @@ app.post('/admin/properties/save', async (c) => {
   }
 
   const id = str(body.id).trim()
-  let listingId = str(body.listing_id).trim() || `PC-${Date.now()}-${Math.floor(Math.random() * 900 + 100)}`
+  const rawListingId = str(body.listing_id).trim()
+  let listingId = rawListingId
+    ? rawListingId.replace(/[^a-zA-Z0-9_-]+/g, '-').replace(/^-+|-+$/g, '')
+    : ''
+  if (!listingId) {
+    listingId = `PC-${Date.now()}-${Math.floor(Math.random() * 900 + 100)}`
+  }
 
   try {
     const existingListing = await db.prepare(`SELECT id FROM properties WHERE listing_id = ?`).bind(listingId).first() as any
@@ -1276,16 +1559,32 @@ app.post('/admin/properties/save', async (c) => {
   const categoryVal = str(body.category).trim() || 'buy'
   const propertyTypeVal = str(body.property_type).trim() || 'Apartment'
   const pricePeriodVal = str(body.price_period).trim() || (categoryVal === 'short-let' ? 'night' : 'outright')
+  const nightPriceVal = num(body.price_per_night)
+  const mainPriceVal = num(body.price) || (categoryVal === 'short-let' ? nightPriceVal : 0)
 
   try {
     if (id) {
+      const resolvedImages = await resolveAndPreserveImages(db, images, 'properties', id)
       await db.prepare(`UPDATE properties SET listing_id=?,title=?,description=?,property_type=?,category=?,price=?,price_period=?,bedrooms=?,bathrooms=?,toilets=?,size_sqm=?,year_built=?,location=?,address=?,area=?,city=?,is_featured=?,status=?,facilities=?,images=?,amenities=?,price_per_night=?,min_nights=?,max_nights=?,house_rules=?,updated_at=CURRENT_TIMESTAMP WHERE id=?`)
-        .bind(listingId, titleVal, str(body.description), propertyTypeVal, categoryVal, num(body.price), pricePeriodVal, int(body.bedrooms), int(body.bathrooms), int(body.toilets), num(body.size_sqm), int(body.year_built, null), effectiveLocation, str(body.address), areaVal, cityVal, isFeaturedVal, statusVal, JSON.stringify(facilities), JSON.stringify(images), JSON.stringify(amenities), num(body.price_per_night), int(body.min_nights, 1) || 1, int(body.max_nights, 30) || 30, JSON.stringify(houseRulesArr), id).run()
+        .bind(listingId, titleVal, str(body.description), propertyTypeVal, categoryVal, mainPriceVal, pricePeriodVal, int(body.bedrooms), int(body.bathrooms), int(body.toilets), num(body.size_sqm), int(body.year_built, null), effectiveLocation, str(body.address), areaVal, cityVal, isFeaturedVal, statusVal, JSON.stringify(facilities), JSON.stringify(resolvedImages), JSON.stringify(amenities), nightPriceVal, int(body.min_nights, 1) || 1, int(body.max_nights, 30) || 30, JSON.stringify(houseRulesArr), id).run()
+      for (const u of resolvedImages) {
+        const m = u.match(/^\/api\/media\/(\d+)$/)
+        if (m) {
+          await db.prepare(`UPDATE media_uploads SET property_id = ? WHERE id = ? AND property_id IS NULL`).bind(id, parseInt(m[1], 10)).run().catch(() => {})
+        }
+      }
       return c.redirect(`/admin/properties/${id}/edit?saved=1`)
     } else {
+      const cleanImages = images.map(u => u.replace('/src/assets/images/', '/assets/images/'))
       const result = await db.prepare(`INSERT INTO properties (listing_id,title,description,property_type,category,price,price_period,bedrooms,bathrooms,toilets,size_sqm,year_built,location,address,area,city,is_featured,status,facilities,images,amenities,price_per_night,min_nights,max_nights,house_rules) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
-        .bind(listingId, titleVal, str(body.description), propertyTypeVal, categoryVal, num(body.price), pricePeriodVal, int(body.bedrooms), int(body.bathrooms), int(body.toilets), num(body.size_sqm), int(body.year_built, null), effectiveLocation, str(body.address), areaVal, cityVal, isFeaturedVal, statusVal, JSON.stringify(facilities), JSON.stringify(images), JSON.stringify(amenities), num(body.price_per_night), int(body.min_nights, 1) || 1, int(body.max_nights, 30) || 30, JSON.stringify(houseRulesArr)).run()
+        .bind(listingId, titleVal, str(body.description), propertyTypeVal, categoryVal, mainPriceVal, pricePeriodVal, int(body.bedrooms), int(body.bathrooms), int(body.toilets), num(body.size_sqm), int(body.year_built, null), effectiveLocation, str(body.address), areaVal, cityVal, isFeaturedVal, statusVal, JSON.stringify(facilities), JSON.stringify(cleanImages), JSON.stringify(amenities), nightPriceVal, int(body.min_nights, 1) || 1, int(body.max_nights, 30) || 30, JSON.stringify(houseRulesArr)).run()
       const newId = result.meta.last_row_id
+      for (const u of cleanImages) {
+        const m = u.match(/^\/api\/media\/(\d+)$/)
+        if (m) {
+          await db.prepare(`UPDATE media_uploads SET property_id = ? WHERE id = ? AND property_id IS NULL`).bind(newId, parseInt(m[1], 10)).run().catch(() => {})
+        }
+      }
       const pendingVideoIds = str(body.pending_video_ids).split(',').map(s => s.trim()).filter(Boolean)
       for (const vid of pendingVideoIds) {
         try {
@@ -1295,6 +1594,15 @@ app.post('/admin/properties/save', async (c) => {
       try {
         await db.prepare(`UPDATE property_videos SET property_id=? WHERE property_listing_id=? AND property_id IS NULL`).bind(newId, listingId).run()
       } catch(_) {}
+      try {
+        const vidRows = (await db.prepare(`SELECT video_url FROM property_videos WHERE property_id = ?`).bind(newId).all()).results || []
+        for (const vr of vidRows as any[]) {
+          const m = String(vr.video_url || '').match(/^\/api\/media\/(\d+)$/)
+          if (m) {
+            await db.prepare(`UPDATE media_uploads SET property_id = ? WHERE id = ? AND property_id IS NULL`).bind(newId, parseInt(m[1], 10)).run().catch(() => {})
+          }
+        }
+      } catch (_) {}
 
       // Save any queued room types created before initial property save
       const pendingRoomsRaw = str(body.pending_rooms_json).trim()
@@ -1596,7 +1904,7 @@ app.post('/api/gallery/add', async (c) => {
 
     if (mediaType === 'video') {
       // Handle YouTube URL
-      const ytMatch = urlInput.match(/(?:youtube\.com\/(?:watch\?v=|embed\/)|youtu\.be\/)([a-zA-Z0-9_-]{11})/)
+      const ytMatch = urlInput.match(/(?:youtube\.com\/(?:watch\?v=|embed\/|shorts\/|live\/)|youtu\.be\/)([a-zA-Z0-9_-]{11})/)
       if (ytMatch) {
         youtubeId = ytMatch[1]
         fileUrl = `https://www.youtube.com/embed/${youtubeId}`
@@ -1610,24 +1918,46 @@ app.post('/api/gallery/add', async (c) => {
       // Check for uploaded video file
       const videoFile = body['video_file'] as File
       if (videoFile && typeof videoFile !== 'string' && videoFile.size) {
-        if (videoFile.size > 900 * 1024) {
-          return c.json({ success: false, error: 'Video exceeds 900 KB database upload limit. Paste a YouTube URL instead.' }, 400)
+        const videoMime = inferVideoMime(videoFile)
+        if (!videoMime) {
+          return c.json({ success: false, error: 'Invalid video file type. Please upload MP4, MOV, or WebM.' }, 400)
+        }
+        if (videoFile.size > 10 * 1024 * 1024) {
+          return c.json({ success: false, error: 'Video exceeds 10 MB database upload limit. Paste a YouTube URL instead.' }, 400)
         }
         const buffer = await videoFile.arrayBuffer()
         const bytes = new Uint8Array(buffer)
         sourceType = 'upload'
-        mimeType = videoFile.type
+        mimeType = videoMime
         fileSize = bytes.byteLength
         let mediaId: number | null = null
-        try {
-          const mr = await db.prepare(`INSERT INTO media_uploads (uploader_type, file_name, file_type, mime_type, file_url, image_blob, file_size) VALUES ('admin',?,?,?,?,?,?)`)
-            .bind(videoFile.name || 'gallery-video', 'video', videoFile.type, '', bytes, bytes.byteLength).run()
+        if (bytes.byteLength <= 1200 * 1024) {
+          try {
+            const mr = await db.prepare(`INSERT INTO media_uploads (uploader_type, file_name, file_type, mime_type, file_url, image_blob, file_size) VALUES ('admin',?,?,?,?,?,?)`)
+              .bind(videoFile.name || 'gallery-video', 'video', videoMime, '', bytes, bytes.byteLength).run()
+            mediaId = Number(mr.meta.last_row_id || 0) || null
+            if (mediaId) {
+              await db.prepare(`UPDATE media_uploads SET file_url = ? WHERE id = ?`).bind(`/api/media/${mediaId}`, mediaId).run()
+            }
+          } catch(_) { mediaId = null }
+        }
+        if (!mediaId) {
+          await ensureMediaChunksTable(db)
+          const mr = await db.prepare(`INSERT INTO media_uploads (uploader_type, file_name, file_type, mime_type, file_url, file_size) VALUES ('admin',?,?,?,?,?)`)
+            .bind(videoFile.name || 'gallery-video', 'video', videoMime, '', bytes.byteLength).run()
           mediaId = Number(mr.meta.last_row_id || 0) || null
           if (mediaId) {
+            const CHUNK_SIZE = 750 * 1024
+            let chunkIndex = 0
+            for (let off = 0; off < bytes.byteLength; off += CHUNK_SIZE) {
+              const slice = bytes.subarray(off, Math.min(off + CHUNK_SIZE, bytes.byteLength))
+              await db.prepare(`INSERT INTO media_chunks (media_id, chunk_index, data) VALUES (?,?,?)`).bind(mediaId, chunkIndex, slice).run()
+              chunkIndex++
+            }
             await db.prepare(`UPDATE media_uploads SET file_url = ? WHERE id = ?`).bind(`/api/media/${mediaId}`, mediaId).run()
           }
-        } catch(_) {}
-        fileUrl = mediaId ? `/api/media/${mediaId}` : `data:${videoFile.type};base64,${bytesToBase64(bytes)}`
+        }
+        fileUrl = mediaId ? `/api/media/${mediaId}` : ''
       }
     } else {
       // Image
@@ -1680,19 +2010,39 @@ app.post('/api/gallery/:id/update', async (c) => {
     // Handle new video upload for edit
     const videoFile = body['video_file'] as File
     if (videoFile && typeof videoFile !== 'string' && videoFile.size) {
-      if (videoFile.size > 900 * 1024) return c.json({ success: false, error: 'Video exceeds 900 KB database upload limit. Paste a YouTube URL instead.' }, 400)
+      const videoMime = inferVideoMime(videoFile)
+      if (!videoMime) return c.json({ success: false, error: 'Invalid video file type. Please upload MP4, MOV, or WebM.' }, 400)
+      if (videoFile.size > 10 * 1024 * 1024) return c.json({ success: false, error: 'Video exceeds 10 MB database upload limit. Paste a YouTube URL instead.' }, 400)
       const buffer = await videoFile.arrayBuffer()
       const bytes = new Uint8Array(buffer)
       let mediaId: number | null = null
-      try {
-        const mr = await db.prepare(`INSERT INTO media_uploads (uploader_type, file_name, file_type, mime_type, file_url, image_blob, file_size) VALUES ('admin',?,?,?,?,?,?)`)
-          .bind(videoFile.name || 'gallery-video', 'video', videoFile.type, '', bytes, bytes.byteLength).run()
+      if (bytes.byteLength <= 1200 * 1024) {
+        try {
+          const mr = await db.prepare(`INSERT INTO media_uploads (uploader_type, file_name, file_type, mime_type, file_url, image_blob, file_size) VALUES ('admin',?,?,?,?,?,?)`)
+            .bind(videoFile.name || 'gallery-video', 'video', videoMime, '', bytes, bytes.byteLength).run()
+          mediaId = Number(mr.meta.last_row_id || 0) || null
+          if (mediaId) {
+            await db.prepare(`UPDATE media_uploads SET file_url = ? WHERE id = ?`).bind(`/api/media/${mediaId}`, mediaId).run()
+          }
+        } catch(_) { mediaId = null }
+      }
+      if (!mediaId) {
+        await ensureMediaChunksTable(db)
+        const mr = await db.prepare(`INSERT INTO media_uploads (uploader_type, file_name, file_type, mime_type, file_url, file_size) VALUES ('admin',?,?,?,?,?)`)
+          .bind(videoFile.name || 'gallery-video', 'video', videoMime, '', bytes.byteLength).run()
         mediaId = Number(mr.meta.last_row_id || 0) || null
         if (mediaId) {
+          const CHUNK_SIZE = 750 * 1024
+          let chunkIndex = 0
+          for (let off = 0; off < bytes.byteLength; off += CHUNK_SIZE) {
+            const slice = bytes.subarray(off, Math.min(off + CHUNK_SIZE, bytes.byteLength))
+            await db.prepare(`INSERT INTO media_chunks (media_id, chunk_index, data) VALUES (?,?,?)`).bind(mediaId, chunkIndex, slice).run()
+            chunkIndex++
+          }
           await db.prepare(`UPDATE media_uploads SET file_url = ? WHERE id = ?`).bind(`/api/media/${mediaId}`, mediaId).run()
         }
-      } catch(_) {}
-      fileUrl = mediaId ? `/api/media/${mediaId}` : `data:${videoFile.type};base64,${bytesToBase64(bytes)}`
+      }
+      fileUrl = mediaId ? `/api/media/${mediaId}` : ''
     }
 
     // Handle YouTube URL in edit
@@ -1756,15 +2106,85 @@ app.get('/api/gallery', async (c) => {
 })
 
 
+async function buildEnrichedMediaList(db: D1Database, filterType: string = ''): Promise<any[]> {
+  let rows: any[] = []
+  try {
+    const baseSql = `
+      SELECT m.id, m.uploader_type, m.property_id, m.room_id, m.file_name, m.file_type, m.mime_type, m.file_size,
+             CASE WHEN m.file_url LIKE 'data:%' THEN '' ELSE m.file_url END AS file_url, m.created_at,
+             p.title AS property_title, p.category AS property_category,
+             r.room_name AS room_name
+      FROM media_uploads m
+      LEFT JOIN properties p ON p.id = m.property_id
+      LEFT JOIN property_rooms r ON r.id = m.room_id
+    `
+    const query = (filterType === 'image' || filterType === 'video')
+      ? db.prepare(`${baseSql} WHERE m.file_type = ? ORDER BY m.created_at DESC, m.id DESC LIMIT 350`).bind(filterType)
+      : db.prepare(`${baseSql} ORDER BY m.created_at DESC, m.id DESC LIMIT 350`)
+    rows = ((await query.all()).results || []) as any[]
+  } catch {
+    const q = (filterType === 'image' || filterType === 'video')
+      ? db.prepare(`SELECT id, file_name, file_type, mime_type, file_size, CASE WHEN file_url LIKE 'data:%' THEN '' ELSE file_url END AS file_url, created_at FROM media_uploads WHERE file_type = ? ORDER BY created_at DESC, id DESC LIMIT 350`).bind(filterType)
+      : db.prepare(`SELECT id, file_name, file_type, mime_type, file_size, CASE WHEN file_url LIKE 'data:%' THEN '' ELSE file_url END AS file_url, created_at FROM media_uploads ORDER BY created_at DESC, id DESC LIMIT 350`)
+    rows = ((await q.all()).results || []) as any[]
+  }
+
+  // Build URL->Shortlet map from shortlet properties and rooms so even untagged assets show their shortlet link
+  const shortletUrlMap = new Map<string, string>()
+  try {
+    const slProps = ((await db.prepare(`SELECT id, title, images FROM properties WHERE category='short-let'`).all()).results || []) as any[]
+    const slMapById = new Map<number, string>()
+    for (const sp of slProps) {
+      slMapById.set(Number(sp.id), String(sp.title || 'Shortlet'))
+      try {
+        const arr = JSON.parse(sp.images || '[]')
+        if (Array.isArray(arr)) {
+          for (const u of arr) {
+            const clean = String(u || '').split('?')[0].trim()
+            if (clean && !clean.startsWith('data:')) shortletUrlMap.set(clean, String(sp.title || 'Shortlet'))
+          }
+        }
+      } catch {}
+    }
+    const slRooms = ((await db.prepare(`SELECT id, property_id, room_name, images FROM property_rooms`).all()).results || []) as any[]
+    for (const rm of slRooms) {
+      const pTitle = slMapById.get(Number(rm.property_id))
+      if (!pTitle) continue
+      const lbl = `${pTitle} · ${rm.room_name || 'Room'}`
+      try {
+        const arr = JSON.parse(rm.images || '[]')
+        if (Array.isArray(arr)) {
+          for (const u of arr) {
+            const clean = String(u || '').split('?')[0].trim()
+            if (clean && !clean.startsWith('data:')) shortletUrlMap.set(clean, lbl)
+          }
+        }
+      } catch {}
+    }
+  } catch (_) {}
+
+  return rows.map((m: any) => {
+    const rawUrl = (m.file_url && (String(m.file_url).startsWith('/') || String(m.file_url).startsWith('http'))) ? String(m.file_url) : `/api/media/${m.id}`
+    const cleanUrl = rawUrl.split('?')[0]
+    const linkedLabel = m.room_name
+      ? `${m.property_title || 'Shortlet'} · ${m.room_name}`
+      : (m.property_title || shortletUrlMap.get(cleanUrl) || shortletUrlMap.get(`/api/media/${m.id}`) || '')
+    const isShortlet = m.property_category === 'short-let' || shortletUrlMap.has(cleanUrl) || shortletUrlMap.has(`/api/media/${m.id}`) || String(m.file_name || '').toLowerCase().includes('richgate')
+    return {
+      ...m,
+      file_url: rawUrl,
+      display_url: rawUrl,
+      is_shortlet: isShortlet,
+      linked_label: linkedLabel,
+    }
+  })
+}
+
 app.get('/admin/media-gallery', async (c) => {
   const db = c.env.DB
   let media: any[] = []
   try {
-    const result = await db.prepare(`SELECT id, file_name, file_type, mime_type, file_size, CASE WHEN file_url LIKE 'data:%' THEN '' ELSE file_url END AS file_url, created_at FROM media_uploads ORDER BY created_at DESC, id DESC LIMIT 300`).all()
-    media = (result.results || []).map((m: any) => {
-      const displayUrl = (m.file_url && (String(m.file_url).startsWith('/') || String(m.file_url).startsWith('http'))) ? m.file_url : `/api/media/${m.id}`
-      return { ...m, file_url: displayUrl, display_url: displayUrl }
-    })
+    media = await buildEnrichedMediaList(db, '')
   } catch (e) {}
   return c.html(adminMediaGalleryPage(media))
 })
@@ -1844,64 +2264,65 @@ app.get('/admin/technology', async (c) => {
 app.post('/admin/technology/save', async (c) => {
   const db = c.env.DB
   const body = await c.req.parseBody()
-  const keys = ['technology_hero_image', 'technology_intro_title', 'technology_intro_body', 'tech_service1_title', 'tech_service1_body', 'tech_service2_title', 'tech_service2_body', 'tech_service3_title', 'tech_service3_body', 'tech_service4_title', 'tech_service4_body']
+  const keys = ['technology_intro_title', 'technology_intro_body', 'tech_service1_title', 'tech_service1_body', 'tech_service2_title', 'tech_service2_body', 'tech_service3_title', 'tech_service3_body', 'tech_service4_title', 'tech_service4_body']
   try {
     for (const key of keys) {
       if (body[key] !== undefined) {
-        const val = body[key] as string
-        if (val !== undefined) {
-          await db.prepare(`INSERT INTO site_settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value, updated_at=CURRENT_TIMESTAMP`).bind(key, val).run()
-        }
+        const val = String(body[key] ?? '')
+        await db.prepare(`INSERT INTO site_settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value, updated_at=CURRENT_TIMESTAMP`).bind(key, val).run()
       }
     }
-    // Handle technology_hero_image file upload
+    let heroUploaded = false
     const file = body['technology_hero_image_file'] as File | undefined
     if (file && typeof file !== 'string' && file.size > 0) {
       const saved = await saveImageToMediaUploads(db, file, { fallbackName: 'technology-hero' })
-      if (saved.ok) {
-        await db.prepare(`INSERT INTO site_settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value`).bind('technology_hero_image', saved.url).run()
+      if (!saved.ok) {
+        return c.redirect(`/admin/technology?error=${encodeURIComponent(saved.error)}`)
+      }
+      await db.prepare(`INSERT INTO site_settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value, updated_at=CURRENT_TIMESTAMP`).bind('technology_hero_image', saved.url).run()
+      heroUploaded = true
+    }
+    if (!heroUploaded && body['technology_hero_image'] !== undefined) {
+      const val = String(body['technology_hero_image'] || '').trim()
+      const clearRequested = String(body['clear_technology_hero'] || '') === '1'
+      if (clearRequested) {
+        await db.prepare(`INSERT INTO site_settings (key, value) VALUES ('technology_hero_image', '') ON CONFLICT(key) DO UPDATE SET value='', updated_at=CURRENT_TIMESTAMP`).run()
+      } else if (val && !val.startsWith('data:')) {
+        await db.prepare(`INSERT INTO site_settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value, updated_at=CURRENT_TIMESTAMP`).bind('technology_hero_image', val).run()
       }
     }
     return c.redirect('/admin/technology?saved=1')
   } catch (e: any) {
-    return c.html(`<p>Error: ${e.message}</p>`)
+    return c.redirect(`/admin/technology?error=${encodeURIComponent(e?.message || 'Save failed')}`)
   }
 })
 
 app.post('/admin/settings/save', async (c) => {
   const db = c.env.DB
   const body = await c.req.parseBody()
-  const keys = ['hero_title', 'hero_subtitle', 'hero_bg_image', 'hero_bg_overlay', 'logo_text', 'logo_subtitle', 'phone_number', 'whatsapp_number', 'contact_email', 'facebook_url', 'instagram_url', 'twitter_url', 'whatsapp_url', 'footer_tagline', 'ads_enabled', 'blog_enabled', 'adsense_pub_id', 'service_img_solutions', 'service_img_virtual_support', 'about_section_image', 'technology_hero_image', 'technology_intro_title', 'technology_intro_body', 'whatwedo_title', 'whatwedo_body', 'manage_section_title', 'manage_section_body']
+  const keys = ['hero_title', 'hero_subtitle', 'hero_bg_image', 'hero_bg_overlay', 'logo_text', 'logo_subtitle', 'phone_number', 'whatsapp_number', 'contact_email', 'facebook_url', 'instagram_url', 'twitter_url', 'whatsapp_url', 'footer_tagline', 'ads_enabled', 'blog_enabled', 'adsense_pub_id', 'service_img_solutions', 'service_img_virtual_support', 'about_section_image', 'technology_hero_image', 'hospitality_hero_image', 'technology_intro_title', 'technology_intro_body', 'whatwedo_title', 'whatwedo_body', 'manage_section_title', 'manage_section_body']
   try {
-    // Image keys that should NOT be overwritten with empty string
-    // (they are saved separately via file upload handling below)
-    const imageKeys = new Set(['hero_bg_image', 'service_img_solutions', 'service_img_virtual_support', 'about_section_image', 'technology_hero_image'])
+    const imageKeys = new Set(['hero_bg_image', 'service_img_solutions', 'service_img_virtual_support', 'about_section_image', 'technology_hero_image', 'hospitality_hero_image'])
     for (const key of keys) {
       if (body[key] !== undefined) {
-        // Skip placeholder for hero_bg_image when uploaded file is present
         if (key === 'hero_bg_image') {
-          const val = body[key] as string
-          if (val && val !== '(uploaded image)') {
+          const val = String(body[key] || '').trim()
+          if (val && val !== '(uploaded image)' && !val.startsWith('data:')) {
             await db.prepare(`INSERT INTO site_settings (key, value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=?, updated_at=CURRENT_TIMESTAMP`)
               .bind(key, val, val).run()
           }
-          // If val is empty, skip (file upload will handle it below, or we keep existing)
         } else if (imageKeys.has(key)) {
-          // For image fields: only save if a non-empty URL value is provided
-          // Empty means either no change or a file upload will overwrite below
-          const val = body[key] as string
-          if (val && val.trim() && !val.startsWith('data:')) {
+          const val = String(body[key] || '').trim()
+          if (val && !val.startsWith('data:')) {
             await db.prepare(`INSERT INTO site_settings (key, value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=?, updated_at=CURRENT_TIMESTAMP`)
-              .bind(key, val.trim(), val.trim()).run()
+              .bind(key, val, val).run()
           }
-          // If empty or data URL placeholder, skip — file upload below will update if needed
         } else {
           await db.prepare(`INSERT INTO site_settings (key, value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=?, updated_at=CURRENT_TIMESTAMP`)
             .bind(key, body[key], body[key]).run()
         }
       }
     }
-    // Handle hero bg image upload - takes priority over URL
     const heroImgFile = body['hero_bg_image_file'] as File
     if (heroImgFile && typeof heroImgFile !== 'string' && heroImgFile.size) {
       const saved = await saveImageToMediaUploads(db, heroImgFile, { fallbackName: 'hero-bg' })
@@ -1909,11 +2330,12 @@ app.post('/admin/settings/save', async (c) => {
         await db.prepare(`INSERT INTO site_settings (key,value) VALUES ('hero_bg_image',?) ON CONFLICT(key) DO UPDATE SET value=?, updated_at=CURRENT_TIMESTAMP`).bind(saved.url, saved.url).run()
       }
     }
-    // Handle section image uploads
     const sectionImgKeys: Record<string, string> = {
       'service_img_solutions_file': 'service_img_solutions',
       'service_img_virtual_support_file': 'service_img_virtual_support',
       'about_section_image_file': 'about_section_image',
+      'technology_hero_image_file': 'technology_hero_image',
+      'hospitality_hero_image_file': 'hospitality_hero_image',
     }
     for (const [fileField, settingKey] of Object.entries(sectionImgKeys)) {
       const imgFile = body[fileField] as File
@@ -1925,7 +2347,7 @@ app.post('/admin/settings/save', async (c) => {
       }
     }
   } catch (e) { console.error(e) }
-  return c.redirect('/admin/settings')
+  return c.redirect('/admin/settings?saved=1')
 })
 
 // ============================================================
@@ -1942,9 +2364,11 @@ app.get('/admin/cms', async (c) => {
 app.post('/admin/cms/save', async (c) => {
   const db = c.env.DB
   let tab = 'homepage'
+  let wantsJson = (c.req.header('accept') || '').includes('application/json')
   try {
     const body = await c.req.parseBody({ all: true }) as Record<string, any>
     tab = String(body._tab || 'homepage').trim() || 'homepage'
+    if (String(body._json || '') === '1') wantsJson = true
     for (const [key, rawVal] of Object.entries(body)) {
       if (key.startsWith('_') || !/^[a-z0-9_]{2,64}$/.test(key)) continue
       let val = ''
@@ -1960,8 +2384,10 @@ app.post('/admin/cms/save', async (c) => {
         `INSERT INTO site_settings (key, value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=?, updated_at=CURRENT_TIMESTAMP`
       ).bind(key, val, val).run()
     }
+    if (wantsJson) return c.json({ success: true, tab })
   } catch (e: any) {
     console.error('CMS save error:', e?.message || e)
+    if (wantsJson) return c.json({ success: false, error: String(e?.message || 'Save failed') }, 500)
   }
   return c.redirect(`/admin/cms?tab=${encodeURIComponent(tab)}&saved=1`)
 })
@@ -1993,32 +2419,107 @@ app.post('/api/upload-service-image', async (c) => {
   }
 })
 
-// API: Delete uploaded image from media_uploads
-app.post('/api/media/:id/delete', async (c) => {
-  if (!hasAdminCookie(c)) return c.json({ success: false, error: 'Unauthorized' }, 401)
+// API: Replace an existing uploaded image in-place (preserves /api/media/:id URL everywhere)
+app.post('/api/media/:id/replace', async (c) => {
+  if (!hasAdminCookie(c)) return c.json({ success: false, error: 'Unauthorized — please log in to Admin' }, 401)
   const db = c.env.DB
-  const id = c.req.param('id')
+  const id = parseInt(c.req.param('id') || '0')
+  if (!id) return c.json({ success: false, error: 'Invalid media ID' }, 400)
   try {
-    await db.prepare(`DELETE FROM media_uploads WHERE id = ?`).bind(id).run()
-    return c.json({ success: true })
-  } catch (e) {
-    return c.json({ success: false })
+    const body = await c.req.parseBody()
+    const file = (Array.isArray(body['image']) ? body['image'][0] : body['image']) as File | null
+    if (!file || typeof file === 'string' || !file.size) {
+      return c.json({ success: false, error: 'No replacement image file received' }, 400)
+    }
+    const mime = String(file.type || 'image/jpeg')
+    if (!mime.startsWith('image/')) {
+      return c.json({ success: false, error: 'Invalid file type. Please choose an image file.' }, 400)
+    }
+    const bytes = new Uint8Array(await file.arrayBuffer())
+    if (bytes.byteLength > 1800 * 1024) {
+      return c.json({ success: false, error: 'Image exceeds 1.8 MB after optimization.' }, 400)
+    }
+    const fileName = String(file.name || `media-${id}`)
+    const canonicalUrl = `/api/media/${id}`
+    try {
+      await db.prepare(
+        `UPDATE media_uploads SET file_name=?, file_type='image', mime_type=?, file_url=?, image_blob=?, file_size=? WHERE id=?`
+      ).bind(fileName, mime, canonicalUrl, bytes, bytes.byteLength, id).run()
+    } catch {
+      if (bytes.byteLength > 700 * 1024) {
+        return c.json({ success: false, error: 'Image too large for fallback storage.' }, 400)
+      }
+      const dataUrl = `data:${mime};base64,${bytesToBase64(bytes)}`
+      await db.prepare(
+        `UPDATE media_uploads SET file_name=?, file_type='image', mime_type=?, file_url=?, file_size=? WHERE id=?`
+      ).bind(fileName, mime, dataUrl, bytes.byteLength, id).run()
+    }
+    return c.json({ success: true, id, url: canonicalUrl, cache_url: `${canonicalUrl}?v=${Date.now()}`, file_name: fileName, file_size: bytes.byteLength })
+  } catch (e: any) {
+    return c.json({ success: false, error: String(e?.message || 'Replace failed') }, 500)
   }
 })
 
-// API: List uploaded media (images and videos)
+// API: Update media metadata (rename file_name)
+app.post('/api/media/:id/update', async (c) => {
+  if (!hasAdminCookie(c)) return c.json({ success: false, error: 'Unauthorized' }, 401)
+  const db = c.env.DB
+  const id = parseInt(c.req.param('id') || '0')
+  if (!id) return c.json({ success: false, error: 'Invalid media ID' }, 400)
+  try {
+    const body = await c.req.json()
+    const fileName = String(body?.file_name || '').trim()
+    if (!fileName) return c.json({ success: false, error: 'File name is required' }, 400)
+    await db.prepare(`UPDATE media_uploads SET file_name = ? WHERE id = ?`).bind(fileName, id).run()
+    return c.json({ success: true, id, file_name: fileName })
+  } catch (e: any) {
+    return c.json({ success: false, error: String(e?.message || 'Update failed') }, 500)
+  }
+})
+
+// API: Delete uploaded image from media_uploads (and clean orphaned /api/media/:id references)
+app.post('/api/media/:id/delete', async (c) => {
+  if (!hasAdminCookie(c)) return c.json({ success: false, error: 'Unauthorized' }, 401)
+  const db = c.env.DB
+  const id = parseInt(c.req.param('id') || '0')
+  if (!id) return c.json({ success: false, error: 'Invalid media ID' }, 400)
+  const targetUrl = `/api/media/${id}`
+  try {
+    await db.prepare(`DELETE FROM media_uploads WHERE id = ?`).bind(id).run()
+    // Detach deleted /api/media/:id URL from properties, rooms, and settings so no broken links remain
+    try {
+      const props = ((await db.prepare(`SELECT id, images FROM properties WHERE images LIKE ?`).bind(`%${targetUrl}%`).all()).results || []) as any[]
+      for (const p of props) {
+        try {
+          const arr = JSON.parse(p.images || '[]').filter((u: any) => String(u || '').split('?')[0] !== targetUrl)
+          await db.prepare(`UPDATE properties SET images = ? WHERE id = ?`).bind(JSON.stringify(arr), p.id).run()
+        } catch {}
+      }
+      const rooms = ((await db.prepare(`SELECT id, images FROM property_rooms WHERE images LIKE ?`).bind(`%${targetUrl}%`).all()).results || []) as any[]
+      for (const rm of rooms) {
+        try {
+          const arr = JSON.parse(rm.images || '[]').filter((u: any) => String(u || '').split('?')[0] !== targetUrl)
+          await db.prepare(`UPDATE property_rooms SET images = ? WHERE id = ?`).bind(JSON.stringify(arr), rm.id).run()
+        } catch {}
+      }
+      await db.prepare(`DELETE FROM property_room_images WHERE media_id = ? OR image_url = ?`).bind(id, targetUrl).run().catch(() => {})
+      await db.prepare(`UPDATE site_settings SET value = '' WHERE value = ? OR value LIKE ?`).bind(targetUrl, `${targetUrl}?%`).run().catch(() => {})
+    } catch (_) {}
+    return c.json({ success: true })
+  } catch (e: any) {
+    return c.json({ success: false, error: String(e?.message || 'Delete failed') })
+  }
+})
+
+// API: List uploaded media (images and videos, enriched with shortlet tags)
 app.get('/api/media', async (c) => {
   const db = c.env.DB
   const filterType = (c.req.query('type') || '').trim()
   try {
-    const query = (filterType === 'image' || filterType === 'video')
-      ? db.prepare(`SELECT id, file_name, file_type, mime_type, file_size, CASE WHEN file_url LIKE 'data:%' THEN '' ELSE file_url END AS file_url, created_at FROM media_uploads WHERE file_type = ? ORDER BY created_at DESC, id DESC LIMIT 300`).bind(filterType)
-      : db.prepare(`SELECT id, file_name, file_type, mime_type, file_size, CASE WHEN file_url LIKE 'data:%' THEN '' ELSE file_url END AS file_url, created_at FROM media_uploads ORDER BY created_at DESC, id DESC LIMIT 300`)
-    const result = await query.all()
-    const items = (result.results || []).map((m: any) => {
-      const displayUrl = (m.file_url && (String(m.file_url).startsWith('/') || String(m.file_url).startsWith('http'))) ? m.file_url : `/api/media/${m.id}`
-      return { ...m, file_url: displayUrl, display_url: displayUrl }
-    })
+    let items = await buildEnrichedMediaList(db, filterType === 'shortlet' ? '' : filterType)
+    if (filterType === 'shortlet') {
+      items = items.filter((m: any) => m.is_shortlet)
+    }
     return c.json({ success: true, items, media: items })
   } catch(e) {
     return c.json({ success: false, items: [], media: [] })
@@ -2707,8 +3208,29 @@ function formatPrice(price: number, period: string, category: string): string {
 
 function getImages(prop: any): string[] {
   try {
-    const imgs = JSON.parse(prop.images || '[]')
-    return imgs.length ? imgs : []
+    const imgs = JSON.parse(prop?.images || '[]')
+    if (!Array.isArray(imgs) || !imgs.length) return []
+    const pid = prop?.id
+    return imgs.map((u: any, idx: number) => {
+      const s = String(u || '')
+      if (s.startsWith('data:image/') && pid) return `/api/property-img/${pid}/${idx}`
+      return s.replace('/src/assets/images/', '/assets/images/')
+    })
+  } catch {
+    return []
+  }
+}
+
+function getRoomImages(rm: any): string[] {
+  try {
+    const imgs = Array.isArray(rm?.images) ? rm.images : JSON.parse(rm?.images || '[]')
+    if (!Array.isArray(imgs) || !imgs.length) return []
+    const rid = rm?.id
+    return imgs.map((u: any, idx: number) => {
+      const s = String(u || '')
+      if (s.startsWith('data:image/') && rid) return `/api/room-img/${rid}/${idx}`
+      return s.replace('/src/assets/images/', '/assets/images/')
+    })
   } catch {
     return []
   }
@@ -3019,33 +3541,42 @@ function layout(title: string, content: string, extraHead: string = '', settings
       .max-w-7xl { padding-left: 16px !important; padding-right: 16px !important; }
       body { overflow-x: hidden; }
       /* Hero sections */
-      section[style*="padding:80px"] { padding: 56px 0 !important; }
-      section[style*="padding:90px"] { padding: 56px 0 !important; }
-      section[style*="padding:96px"] { padding: 56px 0 !important; }
+      section[style*="padding:80px"] { padding: 52px 0 !important; }
+      section[style*="padding:90px"] { padding: 52px 0 !important; }
+      section[style*="padding:96px"] { padding: 52px 0 !important; }
+      .hero-home-section { min-height: 430px !important; }
+      .hero-home-inner { padding-top: 52px !important; padding-bottom: 56px !important; }
+      .prop-swiper-box { height: 280px !important; }
       /* Grids collapse to single column on tablet and below */
       .manage-grid { grid-template-columns: 1fr !important; }
-      .what-we-do-grid { grid-template-columns: 1fr !important; gap: 20px !important; }
       /* Service card grids */
-      .services-grid { grid-template-columns: 1fr 1fr !important; }
+      .services-grid { grid-template-columns: 1fr !important; }
       .services-grid-2 { grid-template-columns: 1fr !important; }
       /* OTA and virtual banner grids */
       .ota-banner-grid { grid-template-columns: 1fr !important; gap: 32px !important; }
       .virtual-banner-grid { grid-template-columns: 1fr !important; gap: 32px !important; }
       /* Blog cards */
-      .blog-cards-grid { grid-template-columns: 1fr 1fr !important; }
+      .blog-cards-grid { grid-template-columns: 1fr !important; }
       /* Property hero */
       .prop-hero-grid { grid-template-columns: 1fr !important; }
       .prop-hero-img { display: none !important; }
       .prop-hero-text { padding: 48px 0 !important; }
     }
+    @media (max-width: 640px) {
+      #waFloatBtn { bottom: 18px !important; right: 14px !important; width: 48px !important; height: 48px !important; }
+      #cookieBanner { padding: 14px 16px !important; }
+      .prop-swiper-box { height: 245px !important; }
+      .services-section-pad { padding: 56px 0 !important; }
+      .service-card-inner { padding: 26px 22px !important; }
+    }
     @media (max-width: 480px) {
-      h1 { font-size: clamp(1.5rem, 6vw, 2rem) !important; }
-      h2 { font-size: clamp(1.3rem, 5vw, 1.8rem) !important; }
-      .btn-primary, .btn-outline, .btn-gold, .btn-navy { padding: 10px 16px !important; font-size: 0.8rem !important; }
+      h1 { font-size: clamp(1.55rem, 6.2vw, 2.05rem) !important; }
+      h2 { font-size: clamp(1.35rem, 5.2vw, 1.85rem) !important; }
+      .btn-primary, .btn-outline, .btn-gold, .btn-navy { padding: 10px 18px !important; font-size: 0.82rem !important; }
       /* Service cards full-width on small mobile */
       .services-grid { grid-template-columns: 1fr !important; }
       /* Footer grid */
-      .footer-grid { grid-template-columns: 1fr !important; }
+      .footer-grid { grid-template-columns: 1fr !important; gap: 28px !important; }
       /* Blog cards full-width on small mobile */
       .blog-cards-grid { grid-template-columns: 1fr !important; }
       /* Property cards */
@@ -3061,7 +3592,7 @@ function layout(title: string, content: string, extraHead: string = '', settings
       .prop-card:hover, .service-card:hover { transform: none !important; }
     }
     /* Prevent horizontal scroll */
-    html, body { max-width: 100vw; overflow-x: hidden; }
+    html, body { max-width: 100%; overflow-x: hidden; }
     img { max-width: 100%; height: auto; }
     /* Responsive tables */
     table { width: 100%; overflow-x: auto; display: block; }
@@ -3287,16 +3818,14 @@ function homePage(featured: any[], recent: any[], settings: Record<string, strin
     !rawHeroTitle || rawHeroTitle.replace(/\s+/g, ' ').includes('Find Your Premium Property') ? 'Hospitality & Property\nManagement' : rawHeroTitle,
     'Hospitality & Property\nManagement'
   )
-  const heroSubtitle = escHtml((settings.hero_subtitle && settings.hero_subtitle.trim()) || 'Purecrest delivers premier hotel & short-let management, property sales, leasing, and real estate advisory across Nigeria — helping property owners maximize returns and guests enjoy exceptional stays.')
+  const heroSubtitle = escHtml((settings.hero_subtitle && settings.hero_subtitle.trim()) || 'Purecrest delivers premier hotel & short-let management, property sales, leasing, and advisory across Nigeria — helping property owners maximize returns and guests enjoy exceptional stays.')
   const heroBg = settings.hero_bg_image && settings.hero_bg_image !== '/static/hero-bg.jpg' && !settings.hero_bg_image.startsWith('/src/')
     ? settings.hero_bg_image
-    : '/assets/images/hero_purecrest_residence_1795731930518.jpg'
+    : '/assets/images/hero_purecrest_hospitality_1795928124148.jpg'
   const heroCta1Text = escHtml('Our Services')
   const heroCta1Url = escHtml('/services')
   const heroCta2Text = escHtml('Contact Us')
   const heroCta2Url = escHtml('/contact')
-  const serviceImg3 = settings.service_img_solutions || '/assets/aistudio/3C945DE4-8BB6-448E-8828-635AEAEE8958_d7ecfef0.png'
-  const serviceImg4 = settings.service_img_virtual_support || '/assets/aistudio/F1834A2C-2DF3-4AEB-8A69-8229BB53CCAC_9dec0e0c.png'
 
   // Identify Richgate Apartments Enugu spotlight property for the Featured Residences section below
   const richgateProp = featured.find((p: any) => p.listing_id === 'richgate-apartments-enugu' || p.listing_id === 'PC-ENUGU-01' || (p.title || '').toLowerCase().includes('richgate'))
@@ -3311,11 +3840,11 @@ function homePage(featured: any[], recent: any[], settings: Record<string, strin
 
   const content = `
   <!-- HERO SECTION: Hospitality & Property Management -->
-  <section style="background:var(--forest); position:relative; overflow:hidden; min-height:560px; display:flex; align-items:center;">
-    <img src="${escHtml(heroBg)}" alt="Purecrest Hospitality and Property Management" style="position:absolute; inset:0; width:100%; height:100%; object-fit:cover; object-position:center;" onerror="this.src='/assets/images/hero_purecrest_residence_1795731930518.jpg'" />
+  <section class="hero-home-section" style="background:var(--forest); position:relative; overflow:hidden; min-height:560px; display:flex; align-items:center;">
+    <img src="${escHtml(heroBg)}" alt="Purecrest Hospitality and Property Management" style="position:absolute; inset:0; width:100%; height:100%; object-fit:cover; object-position:center;" onerror="this.src='/assets/images/hero_purecrest_hospitality_1795928124148.jpg'" />
     <div style="position:absolute; inset:0; background:linear-gradient(100deg, rgba(5,28,18,0.95) 0%, rgba(5,28,18,0.84) 55%, rgba(11,31,58,0.68) 100%);"></div>
 
-    <div class="max-w-7xl mx-auto px-6 w-full" style="position:relative; z-index:2; padding-top:84px; padding-bottom:90px;">
+    <div class="max-w-7xl mx-auto px-6 w-full hero-home-inner" style="position:relative; z-index:2; padding-top:84px; padding-bottom:90px;">
       <div class="grid grid-cols-1 lg:grid-cols-12 gap-12 items-center">
         <div class="lg:col-span-8">
           <h1 style="font-family:'DM Serif Display',serif; font-size:clamp(2.45rem,5vw,4.2rem); line-height:1.06; color:#fff; margin-bottom:22px; font-weight:400; text-wrap:balance; max-width:740px;">
@@ -3335,12 +3864,12 @@ function homePage(featured: any[], recent: any[], settings: Record<string, strin
             <p style="font-family:'Plus Jakarta Sans',sans-serif; font-size:0.7rem; font-weight:700; letter-spacing:0.16em; text-transform:uppercase; color:var(--gold); margin-bottom:16px;">Core Practice Areas</p>
             <div style="display:flex; flex-direction:column; gap:16px;">
               ${[
-                { num: '01', title: 'Hotel & Short-Let Operations', desc: 'Full-service daily operations, staffing, and revenue management.' },
-                { num: '02', title: 'Property Sales & Leasing', desc: 'Verified residential, commercial, and land brokerage.' },
-                { num: '03', title: 'OTA Channel Optimization', desc: 'Higher visibility across Airbnb, Booking.com & Expedia.' },
+                { title: 'Hotel & Short-Let Operations', desc: 'Full-service daily operations, staffing, and revenue management.' },
+                { title: 'Property Sales & Leasing', desc: 'Verified residential, commercial, and land brokerage.' },
+                { title: 'OTA Channel Optimization', desc: 'Higher visibility across Airbnb, Booking.com & Expedia.' },
               ].map((item, idx) => `
               <div style="${idx > 0 ? 'padding-top:14px; border-top:1px solid rgba(255,255,255,0.1);' : ''}">
-                <p style="font-family:'Plus Jakarta Sans',sans-serif; font-size:0.84rem; font-weight:700; color:#fff; margin:0 0 3px;"><span style="color:var(--gold); margin-right:6px;" class="tabular-nums">${item.num}.</span>${item.title}</p>
+                <p style="font-family:'Plus Jakarta Sans',sans-serif; font-size:0.84rem; font-weight:700; color:#fff; margin:0 0 3px;">${item.title}</p>
                 <p style="font-family:'Plus Jakarta Sans',sans-serif; font-size:0.78rem; color:rgba(255,255,255,0.68); margin:0; line-height:1.5;">${item.desc}</p>
               </div>`).join('')}
             </div>
@@ -3431,7 +3960,7 @@ function homePage(featured: any[], recent: any[], settings: Record<string, strin
   </section>
 
   <!-- FEATURED RESIDENCES & RICHGATE ENUGU SPOTLIGHT -->
-  <section id="featured-residences" style="background:#F2F0EB; padding:76px 0;">
+  <section id="featured-residences" style="background:#ffffff; padding:76px 0;">
     <div class="max-w-7xl mx-auto px-6">
       <div class="flex flex-col md:flex-row md:items-end justify-between gap-4 mb-8">
         <div>
@@ -3515,12 +4044,21 @@ function homePage(featured: any[], recent: any[], settings: Record<string, strin
             </div>
 
             <div class="flex flex-wrap items-center gap-3 pt-4 border-t border-gray-100">
-              <a href="/property/${escHtml(richgateProp.listing_id)}#rooms" class="btn-primary whitespace-nowrap shrink-0">
-                View All Suites &amp; Book <i class="fas fa-arrow-right text-xs"></i>
+              ${(() => {
+                const primaryLabel = (settings.shortlet_cta_text || '').trim() || 'Book Now'
+                const primaryHref = (settings.shortlet_cta_url || '').trim() || `/property/${richgateProp.listing_id}#bookingCard`
+                const primaryExt = /^https?:\/\//i.test(primaryHref) ? ' target="_blank" rel="noopener"' : ''
+                const secondaryLabel = (settings.shortlet_secondary_cta_text || '').trim() || 'Check Dates & Rates'
+                const secondaryHref = (settings.shortlet_secondary_cta_url || '').trim() || `/property/${richgateProp.listing_id}#rooms`
+                const secondaryExt = /^https?:\/\//i.test(secondaryHref) ? ' target="_blank" rel="noopener"' : ''
+                return `
+              <a href="${escHtml(primaryHref)}"${primaryExt} class="btn-primary whitespace-nowrap shrink-0">
+                ${escHtml(primaryLabel)} <i class="fas fa-arrow-right text-xs"></i>
               </a>
-              <a href="/property/${escHtml(richgateProp.listing_id)}#bookingCard" class="px-4 py-2.5 rounded border border-[#051C12] text-[#051C12] text-xs font-bold hover:bg-[#051C12] hover:text-white transition-colors whitespace-nowrap shrink-0" style="text-decoration:none;">
-                Check Dates &amp; Rates
-              </a>
+              <a href="${escHtml(secondaryHref)}"${secondaryExt} class="px-4 py-2.5 rounded border border-[#051C12] text-[#051C12] text-xs font-bold hover:bg-[#051C12] hover:text-white transition-colors whitespace-nowrap shrink-0" style="text-decoration:none;">
+                ${escHtml(secondaryLabel)}
+              </a>`
+              })()}
             </div>
           </div>
         </div>
@@ -3547,83 +4085,82 @@ function homePage(featured: any[], recent: any[], settings: Record<string, strin
     };
   </script>
 
-  <!-- WHAT WE DO: ASYMMETRIC BENTO GRID -->
-  <section style="background:#fff; padding:80px 0 68px;">
-    <div class="max-w-7xl mx-auto px-6">
-      <div style="display:grid; grid-template-columns:1fr 1fr; gap:52px; align-items:end; margin-bottom:48px;" class="what-we-do-grid">
-        <div>
-          <p style="font-family:'Plus Jakarta Sans',sans-serif; font-size:0.72rem; font-weight:700; letter-spacing:0.18em; text-transform:uppercase; color:var(--gold-dark); margin-bottom:10px;">Our Core Divisions</p>
-          <h2 style="font-family:'DM Serif Display',serif; font-size:clamp(2rem,4vw,3.1rem); line-height:1.08; color:#1a1a1a; font-weight:400; margin:0; text-wrap:balance;">${formatMultiline(settings.whatwedo_title, 'Integrated Solutions.\nEndless Possibilities.')}</h2>
-        </div>
-        <div>
-          <p style="font-family:'Plus Jakarta Sans',sans-serif; font-size:0.95rem; line-height:1.8; color:#555; max-width:500px; margin:0;">${escHtml(settings.whatwedo_body || 'Purecrest is a dynamic company providing end-to-end solutions in hospitality and real estate. From premium hospitality management to property development and investment advisory, we create spaces and experiences that stand the test of time.')}</p>
-        </div>
+  <!-- WHAT WE DO: REARRANGED 2x2 ALL-WHITE SERVICES CARDS -->
+  <section class="services-section-pad" style="background:#F5F4EF; padding:88px 0 84px; border-top:1px solid #e8e4da; border-bottom:1px solid #e8e4da;">
+    <div class="max-w-6xl mx-auto px-6">
+      <div class="text-center max-w-3xl mx-auto mb-14">
+        <p style="font-family:'Plus Jakarta Sans',sans-serif; font-size:0.72rem; font-weight:700; letter-spacing:0.18em; text-transform:uppercase; color:var(--gold-dark); margin:0 0 12px;">Our Core Services</p>
+        <h2 style="font-family:'DM Serif Display',serif; font-size:clamp(2.05rem,4vw,3.15rem); line-height:1.1; color:var(--forest); font-weight:400; margin:0 auto; text-wrap:balance;">${formatMultiline(settings.whatwedo_title, 'Integrated Solutions.\nEndless Possibilities.')}</h2>
+        <div style="width:52px; height:2px; background:var(--gold); margin:18px auto 20px;"></div>
+        <p style="font-family:'Plus Jakarta Sans',sans-serif; font-size:0.98rem; line-height:1.82; color:#4b5563; max-width:650px; margin:0 auto; text-wrap:pretty;">${escHtml(settings.whatwedo_body || 'Purecrest is a dynamic company providing end-to-end solutions in hospitality and real estate. From premium hospitality management to property development and investment advisory, we create spaces and experiences that stand the test of time.')}</p>
       </div>
 
-      <!-- 12-Col Bento Services Grid -->
-      <div class="grid grid-cols-1 md:grid-cols-12 gap-5">
-        <a href="/hospitality" class="md:col-span-7 service-card group" style="text-decoration:none; display:flex; flex-direction:column; background:var(--forest); border-color:rgba(201,168,76,0.28); border-top:4px solid var(--gold);">
-          <div style="padding:36px 32px; flex:1; display:flex; flex-direction:column; justify-content:space-between;">
-            <div>
-              <h3 style="font-family:'DM Serif Display',serif; font-size:clamp(1.55rem,2.4vw,1.95rem); color:#fff; margin-bottom:14px; font-weight:400; line-height:1.18;">${escHtml(settings.service_card_1_title || 'Purecrest Hospitality')}</h3>
-              <p style="font-family:'Plus Jakarta Sans',sans-serif; font-size:0.94rem; line-height:1.8; color:rgba(255,255,255,0.78); margin-bottom:24px; max-width:560px;">${escHtml(settings.service_card_1_desc || 'Hotel management, serviced apartments, and short-let operations delivering exceptional guest experiences and maximum owner returns.')}</p>
+      <!-- Rearranged Balanced 2x2 All-White Cards Grid -->
+      <div class="grid grid-cols-1 md:grid-cols-2 gap-6 items-stretch">
+        ${[
+          {
+            href: '/hospitality',
+            accent: 'var(--gold)',
+            iconBg: '#FAF7EE',
+            iconColor: 'var(--gold-dark)',
+            icon: 'fa-hotel',
+            kicker: 'Hotels · Serviced Apartments · Shortlets',
+            title: settings.service_card_1_title || 'Purecrest Hospitality',
+            desc: settings.service_card_1_desc || 'Hotel management, serviced apartments, and short-let operations delivering exceptional guest experiences and maximum owner returns.',
+            cta: 'Learn More',
+          },
+          {
+            href: '/property',
+            accent: 'var(--navy)',
+            iconBg: '#F4F6F9',
+            iconColor: 'var(--navy)',
+            icon: 'fa-building',
+            kicker: 'Sales · Leasing · Advisory',
+            title: settings.service_card_2_title || 'Purecrest Property',
+            desc: settings.service_card_2_desc || 'Real estate development, property sales, leasing, and investment advisory creating lasting value across Nigeria.',
+            cta: 'Browse Properties',
+          },
+          {
+            href: '/virtual-support',
+            accent: 'var(--gold)',
+            iconBg: '#FAF7EE',
+            iconColor: 'var(--gold-dark)',
+            icon: 'fa-headset',
+            kicker: 'Remote Guest Desk · 24/7 Reservations',
+            title: settings.service_card_4_title || 'Hospitality Virtual Support',
+            desc: settings.service_card_4_desc || 'Professional remote management for your hospitality business — 24/7 guest support, reservations, revenue management, and operations coordination.',
+            cta: 'Explore Support',
+          },
+          {
+            href: '/technology',
+            accent: 'var(--forest)',
+            iconBg: '#F2F6F4',
+            iconColor: 'var(--forest)',
+            icon: 'fa-laptop-code',
+            kicker: 'Booking Engines · Hotel PMS · Web Systems',
+            title: settings.service_card_3_title || 'Pure Crest Technology',
+            desc: settings.service_card_3_desc || 'Web development, booking systems, and hospitality software powering modern hospitality and property businesses.',
+            cta: 'View Tech Solutions',
+          },
+        ].map((card) => `
+        <a href="${card.href}" class="service-card group" style="text-decoration:none; display:flex; flex-direction:column; height:100%; background:#ffffff; border:1px solid #e3dfd4; border-top:3px solid ${card.accent}; border-radius:14px; box-shadow:0 4px 18px rgba(5,28,18,0.04);">
+          <div class="service-card-inner" style="padding:32px 32px 28px; flex:1; display:flex; flex-direction:column;">
+            <div style="display:flex; align-items:center; gap:14px; margin-bottom:18px;">
+              <span style="width:44px; height:44px; border-radius:10px; background:${card.iconBg}; border:1px solid #e8e2d4; display:inline-flex; align-items:center; justify-content:center; flex-shrink:0;">
+                <i class="fas ${card.icon}" style="font-size:1.05rem; color:${card.iconColor};"></i>
+              </span>
+              <span style="font-family:'Plus Jakarta Sans',sans-serif; font-size:0.76rem; font-weight:600; color:#6b7280; line-height:1.35;">${card.kicker}</span>
             </div>
-            <div style="display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:12px; padding-top:18px; border-top:1px solid rgba(255,255,255,0.12);">
-              <span style="font-family:'Plus Jakarta Sans',sans-serif; font-size:0.78rem; color:rgba(255,255,255,0.65);">Hotels · Serviced Apartments · Shortlets</span>
-              <span style="display:inline-flex; align-items:center; gap:6px; font-family:'Plus Jakarta Sans',sans-serif; font-size:0.82rem; font-weight:700; color:var(--gold);">Explore Hospitality <i class="fas fa-arrow-right" style="font-size:0.65rem;"></i></span>
+            <h3 style="font-family:'DM Serif Display',serif; font-size:clamp(1.45rem,2.1vw,1.78rem); color:var(--forest); margin:0 0 12px; font-weight:400; line-height:1.2;">${escHtml(card.title)}</h3>
+            <p style="font-family:'Plus Jakarta Sans',sans-serif; font-size:0.93rem; line-height:1.75; color:#4b5563; margin:0 0 24px; flex:1;">${escHtml(card.desc)}</p>
+            <div style="display:flex; align-items:center; justify-content:space-between; padding-top:16px; border-top:1px solid #efece6; margin-top:auto;">
+              <span style="display:inline-flex; align-items:center; gap:8px; font-family:'Plus Jakarta Sans',sans-serif; font-size:0.85rem; font-weight:700; color:var(--forest);">${card.cta} <i class="fas fa-arrow-right" style="font-size:0.72rem; color:var(--gold-dark);"></i></span>
             </div>
           </div>
-        </a>
-
-        <a href="/property" class="md:col-span-5 service-card group" style="text-decoration:none; display:flex; flex-direction:column; background:#F9F9F7; border-color:#dfd9cc; border-top:4px solid var(--navy);">
-          <div style="padding:36px 30px; flex:1; display:flex; flex-direction:column; justify-content:space-between;">
-            <div>
-              <h3 style="font-family:'DM Serif Display',serif; font-size:clamp(1.45rem,2.2vw,1.8rem); color:var(--forest); margin-bottom:14px; font-weight:400; line-height:1.18;">${escHtml(settings.service_card_2_title || 'Purecrest Property')}</h3>
-              <p style="font-family:'Plus Jakarta Sans',sans-serif; font-size:0.92rem; line-height:1.8; color:#555; margin-bottom:24px;">${escHtml(settings.service_card_2_desc || 'Real estate development, property sales, leasing, and investment advisory creating lasting value across Nigeria.')}</p>
-            </div>
-            <div style="display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:12px; padding-top:18px; border-top:1px solid #e5e0d5;">
-              <span style="font-family:'Plus Jakarta Sans',sans-serif; font-size:0.78rem; color:#666;">Sales · Leasing · Advisory</span>
-              <span style="display:inline-flex; align-items:center; gap:6px; font-family:'Plus Jakarta Sans',sans-serif; font-size:0.82rem; font-weight:700; color:var(--forest);">Browse Properties <i class="fas fa-arrow-right" style="font-size:0.65rem;"></i></span>
-            </div>
-          </div>
-        </a>
-
-        <a href="/technology" class="md:col-span-5 service-card group" style="text-decoration:none; display:flex; flex-direction:column;">
-          <div style="height:210px; overflow:hidden; position:relative; background:linear-gradient(135deg,#0a1628,#0B1F3A);">
-            ${serviceImg3 ? `<img src="${escHtml(serviceImg3)}" alt="Pure Crest Technology" style="width:100%; height:100%; object-fit:cover; display:block;" onerror="this.style.display='none'" />` : ''}
-          </div>
-          <div style="padding:24px; flex:1; display:flex; flex-direction:column; justify-content:space-between;">
-            <div>
-              <h3 style="font-family:'DM Serif Display',serif; font-size:1.25rem; color:var(--forest); margin-bottom:8px; font-weight:400;">${escHtml(settings.service_card_3_title || 'Pure Crest Technology')}</h3>
-              <p style="font-family:'Plus Jakarta Sans',sans-serif; font-size:0.88rem; line-height:1.7; color:#5e5e5e; margin-bottom:12px;">${escHtml(settings.service_card_3_desc || 'Web development, booking systems, and hospitality software powering modern hospitality and property businesses.')}</p>
-            </div>
-            <span style="display:inline-flex; align-items:center; gap:6px; font-family:'Plus Jakarta Sans',sans-serif; font-size:0.8rem; font-weight:700; color:var(--forest);">View Tech Solutions <i class="fas fa-arrow-right" style="font-size:0.65rem;"></i></span>
-          </div>
-        </a>
-
-        <a href="/virtual-support" class="md:col-span-7 service-card group" style="text-decoration:none; display:flex; flex-direction:column; background:var(--forest); border-color:rgba(201,168,76,0.22);">
-          <div style="height:210px; overflow:hidden; position:relative; background:linear-gradient(135deg,var(--forest-mid),var(--forest));">
-            ${serviceImg4 ? `<img src="${escHtml(serviceImg4)}" alt="Hospitality Virtual Support" style="width:100%; height:100%; object-fit:cover; display:block;" onerror="this.style.display='none'" />` : ''}
-            <div style="position:absolute; inset:0; background:linear-gradient(to top, rgba(5,28,18,0.75) 0%, rgba(5,28,18,0.12) 60%, transparent 100%);"></div>
-            <p style="position:absolute; bottom:14px; left:24px; margin:0; font-family:'Plus Jakarta Sans',sans-serif; font-size:0.7rem; font-weight:700; letter-spacing:0.16em; text-transform:uppercase; color:var(--gold);">24/7 Remote Operations</p>
-          </div>
-          <div style="padding:24px 28px; display:flex; flex-direction:column; flex:1; justify-content:space-between;">
-            <div>
-              <h3 style="font-family:'DM Serif Display',serif; font-size:1.45rem; color:#fff; margin-bottom:10px; font-weight:400;">${escHtml(settings.service_card_4_title || 'Hospitality Virtual Support')}</h3>
-              <p style="font-family:'Plus Jakarta Sans',sans-serif; font-size:0.9rem; line-height:1.72; color:rgba(255,255,255,0.76); margin-bottom:18px; max-width:560px;">${escHtml(settings.service_card_4_desc || 'Professional remote management for your hospitality business — 24/7 guest support, reservations, revenue management, and operations coordination.')}</p>
-            </div>
-            <div style="display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:14px; padding-top:14px; border-top:1px solid rgba(255,255,255,0.1);">
-              <span style="font-family:'Plus Jakarta Sans',sans-serif; font-size:0.8rem; color:rgba(255,255,255,0.68);">Airbnb · Booking.com · Direct Reservations</span>
-              <span style="display:inline-flex; align-items:center; gap:6px; font-family:'Plus Jakarta Sans',sans-serif; font-size:0.82rem; font-weight:700; color:var(--gold);">Learn More <i class="fas fa-arrow-right" style="font-size:0.65rem;"></i></span>
-            </div>
-          </div>
-        </a>
+        </a>`).join('')}
       </div>
     </div>
   </section>
-  <style>
-    @media (max-width:900px) { .what-we-do-grid { grid-template-columns:1fr !important; gap:20px !important; } }
-  </style>
 
   <!-- OTA LISTING OPTIMIZATION SHOWCASE (WITH OTA PLATFORM ICONS) -->
   <section style="background:linear-gradient(135deg, #051C12 0%, #092619 55%, #0B1F3A 100%); padding:78px 0; position:relative; overflow:hidden; border-top:1px solid rgba(201,168,76,0.22); border-bottom:1px solid rgba(201,168,76,0.22);">
@@ -3696,10 +4233,10 @@ function homePage(featured: any[], recent: any[], settings: Record<string, strin
                 </div>
                 <div>
                   <h3 style="font-family:'Plus Jakarta Sans',sans-serif; font-size:0.98rem; font-weight:700; color:#fff; margin:0;">Expedia</h3>
-                  <p style="font-size:0.72rem; color:rgba(255,255,255,0.62); margin:0;">Global Packages</p>
+                  <p style="font-size:0.72rem; color:rgba(255,255,255,0.62); margin:0;">Global Hospitality Reach</p>
                 </div>
               </div>
-              <p style="font-size:0.8rem; line-height:1.55; color:rgba(255,255,255,0.72); margin:0;">Partner Central integration connecting flight-and-stay bookings across networks.</p>
+              <p style="font-size:0.8rem; line-height:1.55; color:rgba(255,255,255,0.72); margin:0;">Partner Central optimization driving high-intent hotel and serviced apartment stays globally.</p>
             </div>
 
             <!-- Vrbo Card -->
@@ -3938,45 +4475,9 @@ function homePage(featured: any[], recent: any[], settings: Record<string, strin
     })();
   </script>
 
-  <!-- HOSPITALITY TRAINING BANNER -->
-  <section style="background:linear-gradient(135deg, #0B1F3A 0%, #051C12 55%, #0A2D1A 100%); padding:80px 0; position:relative; overflow:hidden;">
-    <div style="position:absolute;inset:0;opacity:0.07;background-image:radial-gradient(circle at 20% 50%, rgba(201,168,76,0.6) 0%, transparent 60%),radial-gradient(circle at 80% 20%, rgba(201,168,76,0.4) 0%, transparent 50%);pointer-events:none;"></div>
-    <div class="max-w-7xl mx-auto px-6" style="position:relative;z-index:2;">
-      <div style="display:grid;grid-template-columns:1fr 1fr;gap:64px;align-items:center;" class="training-grid">
-        <div>
-          <p style="font-family:'Plus Jakarta Sans',sans-serif;font-size:0.72rem;font-weight:700;letter-spacing:0.18em;text-transform:uppercase;color:var(--gold);margin-bottom:14px;">
-            <i class="fas fa-graduation-cap mr-1.5"></i> Hospitality Training
-          </p>
-          <h2 style="font-family:'DM Serif Display',serif;font-size:clamp(2rem,4vw,3rem);line-height:1.1;color:#fff;font-weight:400;margin-bottom:20px;text-wrap:balance;">${formatMultiline(settings.training_banner_title, 'Elevate Your Team with\nProfessional Training')}</h2>
-          <p style="font-family:'Plus Jakarta Sans',sans-serif;font-size:0.95rem;line-height:1.8;color:rgba(255,255,255,0.74);margin-bottom:32px;max-width:480px;">${escHtml(settings.training_banner_body || 'Purecrest delivers hands-on hospitality training programmes for hotels, serviced apartments, and hospitality businesses — building exceptional service cultures from the front desk to leadership.')}</p>
-          <div style="display:flex;gap:14px;flex-wrap:wrap;">
-            <a href="/training" class="whitespace-nowrap shrink-0" style="display:inline-flex;align-items:center;gap:8px;padding:13px 26px;background:var(--gold);color:#1a1a1a;border-radius:6px;font-family:'Plus Jakarta Sans',sans-serif;font-size:0.875rem;font-weight:700;text-decoration:none;">Explore Training <i class="fas fa-arrow-right" style="font-size:0.75rem;"></i></a>
-            <a href="/contact?service=training" class="whitespace-nowrap shrink-0" style="display:inline-flex;align-items:center;gap:8px;padding:13px 26px;background:transparent;color:rgba(255,255,255,0.88);border:1.5px solid rgba(255,255,255,0.3);border-radius:6px;font-family:'Plus Jakarta Sans',sans-serif;font-size:0.875rem;font-weight:600;text-decoration:none;">Request a Session</a>
-          </div>
-        </div>
-        <div style="display:grid;grid-template-columns:1fr 1fr;gap:16px;" class="training-cards-grid">
-          ${[
-            {icon:'fa-medal',title:'Ethical Leadership',desc:'Values-driven leadership, decision-making ethics, and building trust within hospitality teams.'},
-            {icon:'fa-concierge-bell',title:'Front Desk Excellence',desc:'Guest check-in mastery, complaint handling, upselling techniques, and professional communication.'},
-            {icon:'fa-users-cog',title:'Team & Operations',desc:'Staff management, SOPs, shift coordination, and operational efficiency for hospitality businesses.'},
-            {icon:'fa-star',title:'Guest Experience Design',desc:'Creating memorable stays through service touchpoints, personalisation, and quality assurance.'},
-          ].map(c=>`
-          <div style="background:rgba(255,255,255,0.06);border:1px solid rgba(255,255,255,0.12);border-radius:12px;padding:22px 18px;">
-            <div style="width:36px;height:36px;border-radius:8px;background:rgba(201,168,76,0.16);display:flex;align-items:center;justify-content:center;margin-bottom:14px;">
-              <i class="fas ${c.icon}" style="color:var(--gold);font-size:0.9rem;"></i>
-            </div>
-            <h4 style="font-family:'DM Serif Display',serif;font-size:0.98rem;color:#fff;margin-bottom:8px;font-weight:400;line-height:1.3;">${c.title}</h4>
-            <p style="font-family:'Plus Jakarta Sans',sans-serif;font-size:0.78rem;color:rgba(255,255,255,0.65);line-height:1.6;margin:0;">${c.desc}</p>
-          </div>`).join('')}
-        </div>
-      </div>
-    </div>
-  </section>
-  <style>@media(max-width:900px){.training-grid{grid-template-columns:1fr !important;gap:40px !important;}}@media(max-width:767px){.training-cards-grid{grid-template-columns:1fr !important;}}</style>
-
   <!-- RECENT BLOG POSTS -->
   ${recentPosts.length > 0 ? `
-  <section style="background:#fff; padding:80px 0;">
+  <section style="background:#F5F4EF; padding:80px 0;">
     <div class="max-w-7xl mx-auto px-6">
       <div style="display:flex; align-items:center; justify-content:space-between; margin-bottom:44px; flex-wrap:wrap; gap:12px;">
         <div>
@@ -3989,7 +4490,7 @@ function homePage(featured: any[], recent: any[], settings: Record<string, strin
         ${recentPosts.map(post => {
           const postDate = post.created_at ? new Date(post.created_at).toLocaleDateString('en-NG', {year:'numeric',month:'long',day:'numeric'}) : ''
           return `
-          <a href="/blog/${post.slug}" style="text-decoration:none; background:#F9F9F7; border-radius:12px; overflow:hidden; border:1px solid #e8e8e4; display:block; transition:transform 0.2s, box-shadow 0.2s;" onmouseover="this.style.transform='translateY(-4px)'; this.style.boxShadow='0 12px 32px rgba(0,0,0,0.1)'" onmouseout="this.style.transform='none'; this.style.boxShadow='none'">
+          <a href="/blog/${post.slug}" style="text-decoration:none; background:#ffffff; border-radius:12px; overflow:hidden; border:1px solid #e3dfd4; box-shadow:0 4px 16px rgba(5,28,18,0.04); display:block; transition:transform 0.2s, box-shadow 0.2s;" onmouseover="this.style.transform='translateY(-4px)'; this.style.boxShadow='0 12px 32px rgba(0,0,0,0.1)'" onmouseout="this.style.transform='none'; this.style.boxShadow='0 4px 16px rgba(5,28,18,0.04)'">
             <div style="height:200px; overflow:hidden; background:linear-gradient(135deg,var(--forest-mid),var(--forest));">
               ${post.cover_image ? `<img src="${escHtml(post.cover_image)}" alt="${escHtml(post.title)}" style="width:100%; height:100%; object-fit:cover;" onerror="this.style.display='none'" />` : `<div style="width:100%;height:100%;display:flex;align-items:center;justify-content:center;"><i class="fas fa-newspaper" style="font-size:2.5rem;color:rgba(201,168,76,0.4);"></i></div>`}
             </div>
@@ -4192,7 +4693,7 @@ function propertiesPage(properties: any[], total: number, page: number, limit: n
         </div>`}
       </div>
       ${sidebarAds.length > 0 ? `
-      <aside class="sidebar-ads-aside" style="width:280px; flex-shrink:0; display:flex; flex-direction:column; gap:16px;">
+      <aside class="sidebar-ads-aside w-full lg:w-[280px] flex-shrink-0 flex flex-col gap-4">
         ${sidebarAds.map(adBanner).join('')}
       </aside>` : ''}
     </div>
@@ -4692,7 +5193,7 @@ function propertyDetailPage(prop: any, similar: any[], agent: any, videos: any[]
     const isEmbedVideo = isYouTube || isVimeo
     return `
     <div class="swiper-slide">
-      <div style="height:480px;background:#111;position:relative;overflow:hidden;">
+      <div class="prop-swiper-box" style="height:480px;background:#111;position:relative;overflow:hidden;">
         ${item.type === 'video'
           ? isEmbedVideo
             ? `<!-- Responsive YouTube/Vimeo embed -->
@@ -4736,6 +5237,7 @@ function propertyDetailPage(prop: any, similar: any[], agent: any, videos: any[]
   </div>` : ''
 
   const content = `
+  <style>@media (max-width: 1023px) { #waFloatBtn { bottom: 82px !important; right: 14px !important; } }</style>
   <div class="max-w-7xl mx-auto px-3 sm:px-4 py-6 sm:py-8">
     <!-- Breadcrumb -->
     <nav class="text-sm text-gray-500 mb-4 sm:mb-6 flex items-center gap-2 flex-wrap">
@@ -4746,16 +5248,20 @@ function propertyDetailPage(prop: any, similar: any[], agent: any, videos: any[]
       <span class="text-gray-800 truncate max-w-xs">${prop.title}</span>
     </nav>
 
-    <!-- MOBILE sticky bottom action bar (Call, Send Enquiry, WhatsApp) replaces the old top bar -->
+    <!-- MOBILE sticky bottom action bar (Call, Book Now / Enquiry, WhatsApp) -->
     <div class="lg:hidden" style="height:72px;"></div>
     <div id="mobileActionBar" class="lg:hidden" style="position:fixed; left:0; right:0; bottom:0; z-index:60; background:#fff; box-shadow:0 -4px 20px rgba(0,0,0,0.12); padding:10px 12px; display:flex; gap:8px; align-items:stretch;">
-      <a href="tel:+2349130403970" class="flex-1 border-2 rounded-xl font-semibold text-xs flex flex-col items-center justify-center gap-0.5 transition-colors hover:bg-gray-50" style="border-color:#0B1F3A; color:#0B1F3A; padding:6px 4px;">
+      <a href="tel:+2349130403970" class="flex-1 border-2 rounded-xl font-semibold text-xs flex flex-col items-center justify-center gap-0.5 transition-colors hover:bg-gray-50" style="border-color:#0B1F3A; color:#0B1F3A; padding:6px 4px; text-decoration:none;">
         <i class="fas fa-phone-alt"></i> Call
       </a>
+      ${isShortLet ? `
+      <a href="#bookingCard" onclick="var bc=document.getElementById('bookingCard');if(bc){bc.scrollIntoView({behavior:'smooth',block:'start'});}" class="flex-1 btn-gold text-white rounded-xl font-semibold text-xs flex flex-col items-center justify-center gap-0.5" style="padding:6px 4px; text-decoration:none;">
+        <i class="fas fa-calendar-check"></i> Book Now
+      </a>` : `
       <button onclick="document.getElementById('mobileEnquiryModal').classList.remove('hidden')" class="flex-1 btn-gold text-white rounded-xl font-semibold text-xs flex flex-col items-center justify-center gap-0.5" style="padding:6px 4px;">
         <i class="fas fa-envelope"></i> Enquiry
-      </button>
-      <a href="https://wa.me/2349130403970?text=Hello%20Purecrest%2C%20I%20have%20an%20enquiry." target="_blank" rel="noopener" class="flex-1 rounded-xl font-semibold text-xs flex flex-col items-center justify-center gap-0.5 transition-colors" style="background:#25d366; color:#fff; padding:6px 4px;">
+      </button>`}
+      <a href="https://wa.me/2349130403970?text=Hello%20Purecrest%2C%20I%20have%20an%20enquiry." target="_blank" rel="noopener" class="flex-1 rounded-xl font-semibold text-xs flex flex-col items-center justify-center gap-0.5 transition-colors" style="background:#25d366; color:#fff; padding:6px 4px; text-decoration:none;">
         <i class="fab fa-whatsapp"></i> WhatsApp
       </a>
     </div>
@@ -4812,9 +5318,9 @@ function propertyDetailPage(prop: any, similar: any[], agent: any, videos: any[]
       <div class="lg:col-span-2">
         <!-- Gallery -->
         <div class="mb-4">
-          <div class="swiper-container" style="height:480px;">
-            <div class="swiper-track" style="height:480px;">
-              ${swiperSlides || `<div class="swiper-slide"><div style="height:480px;background:#e2e8f0;display:flex;align-items:center;justify-content:center;"><i class="fas fa-image text-5xl text-gray-400"></i></div></div>`}
+          <div class="swiper-container prop-swiper-box" style="height:480px;">
+            <div class="swiper-track prop-swiper-box" style="height:480px;">
+              ${swiperSlides || `<div class="swiper-slide"><div class="prop-swiper-box" style="height:480px;background:#e2e8f0;display:flex;align-items:center;justify-content:center;"><i class="fas fa-image text-5xl text-gray-400"></i></div></div>`}
             </div>
             ${galleryItems.length > 1 ? `
             <button class="swiper-btn prev" aria-label="Previous"><i class="fas fa-chevron-left text-gray-700"></i></button>
@@ -4880,7 +5386,7 @@ function propertyDetailPage(prop: any, similar: any[], agent: any, videos: any[]
 
         <!-- Short-let Rooms & Units -->
         ${isShortLet && parsedRooms.length > 0 ? `
-        <div id="rooms" class="bg-white rounded-2xl p-4 sm:p-6 shadow-sm mb-4 sm:mb-6 border border-[#ece8df]">
+        <div id="rooms" class="scroll-mt-24 bg-white rounded-2xl p-4 sm:p-6 shadow-sm mb-4 sm:mb-6 border border-[#ece8df]">
           <div class="flex items-center justify-between gap-3 mb-4 flex-wrap">
             <div>
               <p class="text-[11px] font-bold uppercase tracking-widest text-[#A8883A] mb-0.5">Room Types &amp; Suites</p>
@@ -5212,7 +5718,7 @@ function propertyDetailPage(prop: any, similar: any[], agent: any, videos: any[]
         <div class="sidebar-sticky lg:sticky lg:top-24 space-y-4">
           <!-- Book / Enquire Card -->
           ${isShortLet ? `
-          <div id="bookingCard" class="bg-white rounded-2xl shadow-lg border border-[#e6e1d6] overflow-hidden">
+          <div id="bookingCard" class="scroll-mt-24 bg-white rounded-2xl shadow-lg border border-[#e6e1d6] overflow-hidden">
             <div class="px-5 py-4 bg-[#051C12] text-white flex items-center justify-between gap-2">
               <div>
                 <p class="text-[11px] font-bold uppercase tracking-widest text-[#C9A84C]" id="bookingSelectedRoomLabel">${defaultRoom ? escHtml(defaultRoom.room_name) : 'Direct Reservation'}</p>
@@ -5635,7 +6141,7 @@ function propertyDetailPage(prop: any, similar: any[], agent: any, videos: any[]
               document.getElementById('checkin').addEventListener('change', function() { window.calcBookingTotals(); checkAvailability(); });
               document.getElementById('checkout').addEventListener('change', function() { window.calcBookingTotals(); checkAvailability(); });
 
-              // Check ?room=ID query param to preselect a room
+              // Check ?room=ID query param to preselect a room and handle #bookingCard hash focus
               try {
                 var qsRoom = new URLSearchParams(window.location.search).get('room');
                 if (qsRoom && getRoom(Number(qsRoom))) {
@@ -5643,6 +6149,16 @@ function propertyDetailPage(prop: any, similar: any[], agent: any, videos: any[]
                 } else {
                   window.calcBookingTotals();
                   checkAvailability();
+                }
+                if (window.location.hash === '#bookingCard') {
+                  setTimeout(function() {
+                    var bc = document.getElementById('bookingCard');
+                    if (bc) {
+                      bc.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                      bc.classList.add('ring-2', 'ring-[#C9A84C]');
+                      setTimeout(function() { bc.classList.remove('ring-2', 'ring-[#C9A84C]'); }, 2400);
+                    }
+                  }, 150);
                 }
               } catch(_) {
                 window.calcBookingTotals();
@@ -6967,7 +7483,7 @@ function servicesPage(settings: Record<string, string> = {}): string {
               `<li style="display:flex; align-items:center; gap:10px; margin-bottom:10px; font-family:'Plus Jakarta Sans',sans-serif; font-size:0.875rem; color:#333;"><i class="fas fa-check" style="color:var(--gold); font-size:0.75rem; flex-shrink:0;"></i>${item}</li>`
             ).join('')}
           </ul>
-          <a href="/hospitality" class="btn-primary">Explore Hospitality <i class="fas fa-arrow-right" style="font-size:0.75rem;"></i></a>
+          <a href="/hospitality" class="btn-primary">Hospitality Management <i class="fas fa-arrow-right" style="font-size:0.75rem;"></i></a>
         </div>
         <div style="background:var(--forest); border-radius:12px; overflow:hidden; color:#fff; text-align:center; border:1px solid rgba(201,168,76,0.22);">
           <div style="padding:48px 36px;">
@@ -7397,7 +7913,6 @@ function propertyServicesPage(settings: Record<string, string> = {}): string {
 // ==========================================
 function otaListingPage(settings: Record<string, string> = {}): string {
   const otaHeroImg = settings.ota_hero_image || '/static/service-hospitality.jpg'
-  const otaBannerImg = settings.ota_banner_image || '/static/ota-ad-banner.png'
   const content = `
   <!-- SEO: OTA Listing Optimization & Management -->
   <!-- HERO -->
@@ -7417,11 +7932,6 @@ function otaListingPage(settings: Record<string, string> = {}): string {
         </div>
       </div>
     </div>
-  </section>
-
-  <!-- OTA OPTIMIZATION AD BANNER -->
-  <section style="background:#051C12; padding:0;">
-    <img src="${escHtml(otaBannerImg)}" alt="OTA Listing Optimization — Maximize Bookings Across Every Platform" style="width:100%; height:auto; display:block;" loading="lazy" />
   </section>
 
   <!-- WHAT IS OTA LISTING -->
@@ -7767,7 +8277,7 @@ function technologyPage(settings: Record<string, string> = {}): string {
           </div>
           <h2 style="font-family:'DM Serif Display',serif; font-size:clamp(1.6rem,3vw,2.3rem); color:var(--forest); margin-bottom:18px; font-weight:400; line-height:1.15;">Beautiful, Fast &amp; High-Converting Websites</h2>
           <p style="font-family:'Plus Jakarta Sans',sans-serif; font-size:0.9rem; line-height:1.9; color:#555; margin-bottom:24px;">We design and develop stunning, performance-driven websites that look exceptional on every device. From property portals to corporate sites — we build digital experiences that convert visitors into customers.</p>
-          <div style="display:grid; grid-template-columns:1fr 1fr; gap:10px; margin-bottom:32px;">
+          <div class="tech-feat-grid" style="display:grid; grid-template-columns:1fr 1fr; gap:10px; margin-bottom:32px;">
             ${['Corporate & Business Websites','Property & Real Estate Portals','Hotel & Hospitality Sites','Landing Pages & Campaigns','E-Commerce Platforms','Admin Dashboards & CMS'].map(item =>
               `<div style="display:flex; align-items:center; gap:8px; font-family:'Plus Jakarta Sans',sans-serif; font-size:0.82rem; color:#444;"><i class="fas fa-check-circle" style="color:var(--gold); font-size:0.75rem; flex-shrink:0;"></i>${item}</div>`
             ).join('')}
@@ -7807,7 +8317,7 @@ function technologyPage(settings: Record<string, string> = {}): string {
           </div>
           <h2 style="font-family:'DM Serif Display',serif; font-size:clamp(1.6rem,3vw,2.3rem); color:var(--forest); margin-bottom:18px; font-weight:400; line-height:1.15;">Intelligent Booking &amp; Reservation Management</h2>
           <p style="font-family:'Plus Jakarta Sans',sans-serif; font-size:0.9rem; line-height:1.9; color:#555; margin-bottom:24px;">We build powerful, custom booking and reservation systems tailored for hospitality properties, shortlets, hotels, and event spaces — automating the entire guest journey from inquiry to check-out.</p>
-          <div style="display:grid; grid-template-columns:1fr 1fr; gap:10px; margin-bottom:32px;">
+          <div class="tech-feat-grid" style="display:grid; grid-template-columns:1fr 1fr; gap:10px; margin-bottom:32px;">
             ${['Online Booking Portals','Real-Time Availability Management','Automated Confirmation & Reminders','Payment Gateway Integration','Channel Manager Integration','Booking Analytics & Reporting'].map(item =>
               `<div style="display:flex; align-items:center; gap:8px; font-family:'Plus Jakarta Sans',sans-serif; font-size:0.82rem; color:#444;"><i class="fas fa-check-circle" style="color:var(--gold); font-size:0.75rem; flex-shrink:0;"></i>${item}</div>`
             ).join('')}
@@ -7825,7 +8335,7 @@ function technologyPage(settings: Record<string, string> = {}): string {
           </div>
           <h2 style="font-family:'DM Serif Display',serif; font-size:clamp(1.6rem,3vw,2.3rem); color:var(--forest); margin-bottom:18px; font-weight:400; line-height:1.15;">${escHtml(settings.tech_pms_title || 'Get Your Hotel Property Management System (PCHPMS)')}</h2>
           <p style="font-family:'Plus Jakarta Sans',sans-serif; font-size:0.9rem; line-height:1.9; color:#555; margin-bottom:24px;">${escHtml(settings.tech_pms_body || 'Streamline hotel operations, reservations, housekeeping, guest billing, and multi-property analytics with Purecrest Hotel PMS — purpose-built for modern African hospitality operators.')}</p>
-          <div style="display:grid; grid-template-columns:1fr 1fr; gap:10px; margin-bottom:32px;">
+          <div class="tech-feat-grid" style="display:grid; grid-template-columns:1fr 1fr; gap:10px; margin-bottom:32px;">
             ${['Property Management Systems (PMS)','Guest Check-in & Check-out Tools','Housekeeping Management','Revenue Management Dashboards','Guest Communication Portals','Multi-property Management'].map(item =>
               `<div style="display:flex; align-items:center; gap:8px; font-family:'Plus Jakarta Sans',sans-serif; font-size:0.82rem; color:#444;"><i class="fas fa-check-circle" style="color:var(--gold); font-size:0.75rem; flex-shrink:0;"></i>${item}</div>`
             ).join('')}
@@ -7866,18 +8376,19 @@ function technologyPage(settings: Record<string, string> = {}): string {
           </div>
           <h2 style="font-family:'DM Serif Display',serif; font-size:clamp(1.6rem,3vw,2.3rem); color:var(--forest); margin-bottom:18px; font-weight:400; line-height:1.15;">Digital Solutions Supporting the Wider Business</h2>
           <p style="font-family:'Plus Jakarta Sans',sans-serif; font-size:0.9rem; line-height:1.9; color:#555; margin-bottom:24px;">We provide integrated digital solutions that connect Purecrest business lines and support our clients across hospitality, property, and enterprise — from API integrations and automation to data dashboards and operational software.</p>
-          <div style="display:grid; grid-template-columns:1fr 1fr; gap:10px; margin-bottom:32px;">
+          <div class="tech-feat-grid" style="display:grid; grid-template-columns:1fr 1fr; gap:10px; margin-bottom:32px;">
             ${['Third-party API Integrations','Business Process Automation','Data Dashboards & Analytics','CRM & Lead Management','Operational Software','Custom Tech Consultancy'].map(item =>
               `<div style="display:flex; align-items:center; gap:8px; font-family:'Plus Jakarta Sans',sans-serif; font-size:0.82rem; color:#444;"><i class="fas fa-check-circle" style="color:var(--gold); font-size:0.75rem; flex-shrink:0;"></i>${item}</div>`
             ).join('')}
           </div>
-          <a href="/contact?service=digital-solutions" class="btn-primary">Explore Digital Solutions <i class="fas fa-arrow-right" style="font-size:0.75rem;"></i></a>
+          <a href="/contact?service=digital-solutions" class="btn-primary">Digital Solutions <i class="fas fa-arrow-right" style="font-size:0.75rem;"></i></a>
         </div>
       </div>
     </div>
   </section>
   <style>
-    @media (max-width:900px) { .tech-row { grid-template-columns:1fr !important; } .tech-row-rev > *:first-child { order:2; } }
+    @media (max-width:900px) { .tech-row { grid-template-columns:1fr !important; gap:36px !important; } .tech-row-rev > *:first-child { order:2; } }
+    @media (max-width:560px) { .tech-feat-grid { grid-template-columns:1fr !important; } }
   </style>
 
   <!-- OUR PROCESS -->
@@ -9861,14 +10372,19 @@ function adminLayout(title: string, content: string, activeSection: string = '')
   </style>
 </head>
 <body class="bg-slate-50 text-slate-900">
-<div class="flex min-h-screen">
+<div class="flex min-h-screen relative">
+  <!-- Mobile Sidebar Backdrop -->
+  <div id="adminSidebarBackdrop" class="fixed inset-0 bg-black/50 z-30 hidden lg:hidden" onclick="toggleAdminSidebar(false)"></div>
   <!-- Sidebar -->
-  <aside class="w-60 text-slate-300 flex-shrink-0 flex flex-col border-r border-slate-800/40" style="background: var(--navy);">
-    <div class="p-5 border-b" style="border-color: rgba(255,255,255,0.1);">
+  <aside id="adminSidebar" class="fixed inset-y-0 left-0 z-40 w-60 text-slate-300 flex-shrink-0 flex flex-col border-r border-slate-800/40 transform -translate-x-full lg:translate-x-0 lg:static transition-transform duration-200" style="background: var(--navy);">
+    <div class="p-5 border-b flex items-center justify-between" style="border-color: rgba(255,255,255,0.1);">
       <a href="/admin/dashboard" class="block">
         <span class="font-extrabold text-white text-xl tracking-tight" style="font-family:'DM Serif Display',serif;">PureCrest</span>
         <span class="text-[11px] block tracking-wider uppercase mt-0.5" style="color:var(--gold);">Admin &amp; Site CMS</span>
       </a>
+      <button type="button" onclick="toggleAdminSidebar(false)" class="lg:hidden text-slate-400 hover:text-white p-1" aria-label="Close sidebar">
+        <i class="fas fa-times"></i>
+      </button>
     </div>
     <nav class="flex-1 p-3 space-y-0.5 overflow-y-auto">
       ${nav.map(n => `
@@ -9889,14 +10405,19 @@ function adminLayout(title: string, content: string, activeSection: string = '')
     </nav>
   </aside>
   <!-- Main -->
-  <main class="flex-1 overflow-y-auto">
-    <header class="bg-white border-b border-slate-200/80 px-6 py-3.5 flex items-center justify-between sticky top-0 z-10">
-      <h1 class="text-xl font-normal text-slate-900" style="font-family:'DM Serif Display',serif;">${title}</h1>
-      <div class="flex items-center gap-2.5 text-sm text-slate-600">
-        <a href="/admin/dashboard" class="inline-flex items-center gap-1.5 text-xs font-semibold px-3 py-1.5 rounded-lg border border-slate-200 hover:bg-slate-50 transition-colors ${activeSection==='dashboard'?'bg-emerald-50 border-emerald-300 text-emerald-800':'text-slate-700'}">
+  <main class="flex-1 min-w-0 overflow-y-auto">
+    <header class="bg-white border-b border-slate-200/80 px-4 sm:px-6 py-3.5 flex flex-wrap items-center justify-between gap-2 sticky top-0 z-20">
+      <div class="flex items-center gap-3 min-w-0">
+        <button type="button" onclick="toggleAdminSidebar()" class="lg:hidden p-2 rounded-lg border border-slate-200 text-slate-700 hover:bg-slate-50" aria-label="Menu">
+          <i class="fas fa-bars"></i>
+        </button>
+        <h1 class="text-lg sm:text-xl font-normal text-slate-900 truncate" style="font-family:'DM Serif Display',serif;">${title}</h1>
+      </div>
+      <div class="flex items-center gap-2 text-sm text-slate-600 flex-wrap">
+        <a href="/admin/dashboard" class="hidden sm:inline-flex items-center gap-1.5 text-xs font-semibold px-3 py-1.5 rounded-lg border border-slate-200 hover:bg-slate-50 transition-colors ${activeSection==='dashboard'?'bg-emerald-50 border-emerald-300 text-emerald-800':'text-slate-700'}">
           <i class="fas fa-tachometer-alt text-emerald-600"></i>Dashboard
         </a>
-        <a href="/admin/cms" class="inline-flex items-center gap-1.5 text-xs font-semibold px-3 py-1.5 rounded-lg border border-slate-200 hover:bg-slate-50 transition-colors ${activeSection==='cms'?'bg-amber-50 border-amber-300 text-amber-800':'text-slate-700'}">
+        <a href="/admin/cms" class="hidden md:inline-flex items-center gap-1.5 text-xs font-semibold px-3 py-1.5 rounded-lg border border-slate-200 hover:bg-slate-50 transition-colors ${activeSection==='cms'?'bg-amber-50 border-amber-300 text-amber-800':'text-slate-700'}">
           <i class="fas fa-pen-nib text-amber-500"></i>Site CMS
         </a>
         <a href="/admin/properties/new" class="inline-flex items-center gap-1.5 text-xs font-semibold px-3 py-1.5 rounded-lg btn-gold shadow-sm">
@@ -9908,14 +10429,29 @@ function adminLayout(title: string, content: string, activeSection: string = '')
         <a href="/admin/login" class="hidden md:inline-flex items-center gap-1.5 text-xs font-medium px-2.5 py-1.5 rounded-lg border border-slate-200 hover:bg-slate-50 text-slate-600">
           <i class="fas fa-sign-in-alt text-slate-500"></i>Login
         </a>
-        <div class="flex items-center gap-1.5 pl-2 border-l border-slate-200 text-xs font-semibold text-slate-700">
+        <div class="hidden sm:flex items-center gap-1.5 pl-2 border-l border-slate-200 text-xs font-semibold text-slate-700">
           <i class="fas fa-user-shield" style="color: var(--gold);"></i><span>Admin</span>
         </div>
       </div>
     </header>
-    <div class="p-6">${content}</div>
+    <div class="p-4 sm:p-6">${content}</div>
   </main>
 </div>
+<script>
+  window.toggleAdminSidebar = function(forceOpen) {
+    var sb = document.getElementById('adminSidebar');
+    var bd = document.getElementById('adminSidebarBackdrop');
+    if (!sb) return;
+    var open = typeof forceOpen === 'boolean' ? forceOpen : sb.classList.contains('-translate-x-full');
+    if (open) {
+      sb.classList.remove('-translate-x-full');
+      if (bd) bd.classList.remove('hidden');
+    } else {
+      sb.classList.add('-translate-x-full');
+      if (bd) bd.classList.add('hidden');
+    }
+  };
+</script>
 <div id="globalCopyNotif" class="hidden fixed bottom-4 right-4 z-50 bg-gray-800 text-white px-4 py-2 rounded-xl shadow-lg text-sm font-medium flex items-center gap-2">
   <i class="fas fa-check text-green-400"></i> <span id="globalCopyMsg">Copied!</span>
 </div>
@@ -9986,13 +10522,52 @@ function adminLoginPage(error?: string): string {
 </html>`
 }
 
-function adminDashboardPage(stats: any, properties: any[], inquiries: any[]): string {
+function adminDashboardPage(
+  stats: any,
+  properties: any[],
+  inquiries: any[],
+  settings: Record<string, string> = {},
+  shortlets: any[] = []
+): string {
+  const shortletsJson = JSON.stringify(
+    (shortlets || []).map((p: any) => ({
+      id: p.id,
+      listing_id: p.listing_id || '',
+      title: p.title || 'Shortlet',
+      area: p.area || '',
+      city: p.city || '',
+      images: Array.isArray(p.parsed_images) ? p.parsed_images : getImages(p),
+      rooms: Array.isArray(p.rooms) ? p.rooms.map((rm: any) => ({
+        id: rm.id,
+        room_name: rm.room_name || rm.name || 'Room',
+        room_type: rm.room_type || 'Suite',
+        description: rm.description || '',
+        price_per_night: rm.price_per_night || 0,
+        max_guests: rm.max_guests || 2,
+        bedrooms: rm.bedrooms || 1,
+        bathrooms: rm.bathrooms || 1,
+        amenities: (() => { try { const a = JSON.parse(rm.amenities || '[]'); return Array.isArray(a) ? a : []; } catch { return []; } })(),
+        is_available: rm.is_available === 0 ? 0 : 1,
+        images: Array.isArray(rm.parsed_images) ? rm.parsed_images : getRoomImages(rm),
+      })) : [],
+    }))
+  ).replace(/</g, '\\u003c')
+
+  const quickImageFields = [
+    { key: 'hero_bg_image', label: 'Homepage Hero Background', icon: 'fa-panorama', color: 'amber', def: '/assets/images/hero_purecrest_hospitality_1795928124148.jpg' },
+    { key: 'technology_hero_image', label: 'Technology Page Hero Image', icon: 'fa-microchip', color: 'blue', def: '/assets/aistudio/3C945DE4-8BB6-448E-8828-635AEAEE8958_d7ecfef0.png' },
+    { key: 'hospitality_hero_image', label: 'Hospitality Page Hero Image', icon: 'fa-concierge-bell', color: 'emerald', def: '/assets/images/hospitality_hero.jpg' },
+    { key: 'service_img_solutions', label: 'Pure Crest Technology Card', icon: 'fa-laptop-code', color: 'purple', def: '/assets/aistudio/3C945DE4-8BB6-448E-8828-635AEAEE8958_d7ecfef0.png' },
+    { key: 'service_img_virtual_support', label: 'Virtual Support Service Card', icon: 'fa-headset', color: 'teal', def: '/assets/aistudio/F1834A2C-2DF3-4AEB-8A69-8229BB53CCAC_9dec0e0c.png' },
+    { key: 'pms_banner_image', label: 'Hotel PMS Showcase Visual', icon: 'fa-desktop', color: 'indigo', def: '/assets/aistudio/file_0000000010048243a99f6cbf32d7ed60_c627ea67.png' },
+  ]
+
   const content = `
   <!-- Quick Actions Bar -->
   <div class="bg-white rounded-xl border border-slate-200/80 p-4 mb-5 flex flex-wrap items-center justify-between gap-3">
     <div>
       <p class="text-[11px] font-bold uppercase tracking-wider text-amber-600">PureCrest Operations Hub</p>
-      <p class="text-xs text-slate-500 mt-0.5">Manage properties, shortlet rooms, full-site pages, images, and Hotel PMS promotion from one place.</p>
+      <p class="text-xs text-slate-500 mt-0.5">Manage properties, shortlet rooms, Technology hero &amp; site images, and Hotel PMS from one place.</p>
     </div>
     <div class="flex flex-wrap items-center gap-2">
       <a href="/admin/properties/new" class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-semibold text-white" style="background:var(--navy);">
@@ -10001,11 +10576,14 @@ function adminDashboardPage(stats: any, properties: any[], inquiries: any[]): st
       <a href="/admin/properties?category=short-let" class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-semibold bg-violet-50 text-violet-700 border border-violet-200 hover:bg-violet-100">
         <i class="fas fa-bed"></i>Manage Shortlets
       </a>
+      <a href="/admin/technology" class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-semibold bg-blue-50 text-blue-700 border border-blue-200 hover:bg-blue-100">
+        <i class="fas fa-laptop-code"></i>Technology Hero &amp; Page
+      </a>
+      <a href="/admin/media-gallery" class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-semibold bg-slate-100 text-slate-700 border border-slate-200 hover:bg-slate-200">
+        <i class="fas fa-photo-film"></i>Media Library
+      </a>
       <a href="/admin/cms" class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-semibold btn-gold">
         <i class="fas fa-pen-nib"></i>Open Full-Site CMS
-      </a>
-      <a href="/admin/cms?tab=pms" class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-semibold bg-emerald-50 text-emerald-800 border border-emerald-200 hover:bg-emerald-100">
-        <i class="fas fa-hotel"></i>Edit Hotel PMS Promo
       </a>
     </div>
   </div>
@@ -10043,6 +10621,55 @@ function adminDashboardPage(stats: any, properties: any[], inquiries: any[]): st
       ${s.label === 'Pending Submissions' && s.value > 0 ? '<p class="text-[11px] text-amber-600 font-semibold mt-0.5">Needs review</p>' : ''}
     </a>`).join('')}
   </div>
+
+  <!-- SHORTLETS & SUITES DIRECT IMAGE MANAGER -->
+  <div class="bg-white rounded-xl border border-slate-200/80 overflow-hidden mb-6">
+    <div class="px-5 py-4 border-b border-slate-100 flex flex-wrap items-center justify-between gap-3">
+      <div>
+        <h2 class="font-bold text-slate-800 text-sm flex items-center gap-2"><i class="fas fa-images text-violet-600"></i> Shortlets &amp; Suites Gallery Manager</h2>
+        <p class="text-xs text-slate-500 mt-0.5">Upload directly, change/replace, reorder cover, or delete any shortlet property or room photo right from the dashboard.</p>
+      </div>
+      <div class="flex items-center gap-2">
+        <a href="/admin/media-gallery" class="text-xs font-semibold px-3 py-1.5 rounded-lg bg-slate-100 text-slate-700 hover:bg-slate-200">Full Media Library</a>
+        <a href="/admin/properties/new?category=short-let" class="text-xs font-semibold px-3 py-1.5 rounded-lg text-white" style="background:var(--navy);">+ New Shortlet</a>
+      </div>
+    </div>
+    <!-- Featured Shortlet "Book Now" Button Settings (Editable in Dashboard) -->
+    <div class="px-5 py-4 bg-amber-50/50 border-b border-amber-100">
+      <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
+        <div>
+          <h3 class="text-xs font-bold uppercase tracking-wider text-amber-800 flex items-center gap-1.5"><i class="fas fa-calendar-check"></i> Homepage Featured Shortlet Button</h3>
+          <p class="text-[11px] text-slate-600 mt-0.5">Edit the &ldquo;Book Now&rdquo; and secondary buttons displayed on the homepage Featured Shortlet spotlight.</p>
+        </div>
+        <div class="flex items-center gap-2">
+          <button type="button" onclick="resetDashShortletCta()" class="px-3 py-1.5 rounded-lg text-xs font-semibold bg-white border border-slate-200 text-slate-700 hover:bg-slate-50 cursor-pointer">Reset Default</button>
+          <button type="button" id="dashShortletCtaSaveBtn" onclick="saveDashShortletCta()" class="px-3.5 py-1.5 rounded-lg text-xs font-semibold text-white btn-gold cursor-pointer"><i class="fas fa-save mr-1"></i>Save Button</button>
+        </div>
+      </div>
+      <div id="dashShortletCtaStatus" class="hidden mb-3 text-xs font-medium rounded-lg px-3 py-2"></div>
+      <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+        <div>
+          <label for="dashShortletCtaText" class="block text-[11px] font-semibold text-slate-700 mb-1">Primary Button Text</label>
+          <input id="dashShortletCtaText" type="text" value="${escHtml((settings.shortlet_cta_text || '').trim() || 'Book Now')}" class="w-full px-3 py-2 border border-slate-200 rounded-lg text-xs bg-white focus:outline-none focus:border-amber-500" />
+        </div>
+        <div>
+          <label for="dashShortletCtaUrl" class="block text-[11px] font-semibold text-slate-700 mb-1">Primary Link Override (blank = Booking Form)</label>
+          <input id="dashShortletCtaUrl" type="text" value="${escHtml(settings.shortlet_cta_url || '')}" class="w-full px-3 py-2 border border-slate-200 rounded-lg text-xs bg-white focus:outline-none focus:border-amber-500 font-mono" />
+        </div>
+        <div>
+          <label for="dashShortletSecondaryText" class="block text-[11px] font-semibold text-slate-700 mb-1">Secondary Button Text</label>
+          <input id="dashShortletSecondaryText" type="text" value="${escHtml((settings.shortlet_secondary_cta_text || '').trim() || 'Check Dates & Rates')}" class="w-full px-3 py-2 border border-slate-200 rounded-lg text-xs bg-white focus:outline-none focus:border-amber-500" />
+        </div>
+        <div>
+          <label for="dashShortletSecondaryUrl" class="block text-[11px] font-semibold text-slate-700 mb-1">Secondary Link Override (blank = Suites)</label>
+          <input id="dashShortletSecondaryUrl" type="text" value="${escHtml(settings.shortlet_secondary_cta_url || '')}" class="w-full px-3 py-2 border border-slate-200 rounded-lg text-xs bg-white focus:outline-none focus:border-amber-500 font-mono" />
+        </div>
+      </div>
+    </div>
+    <div id="dashShortletsStatus" class="hidden mx-5 mt-4 text-xs font-medium rounded-lg px-3 py-2"></div>
+    <div id="dashShortletsContainer" class="p-5 space-y-6"></div>
+  </div>
+
   <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
     <div class="bg-white rounded-xl border border-slate-200/80 overflow-hidden">
       <div class="px-5 py-4 border-b border-slate-100 flex items-center justify-between">
@@ -10053,14 +10680,14 @@ function adminDashboardPage(stats: any, properties: any[], inquiries: any[]): st
         ${properties.slice(0, 6).map((p: any) => `
         <div class="px-5 py-3 flex items-center gap-3 hover:bg-slate-50">
           <div class="w-10 h-10 bg-slate-100 rounded-lg overflow-hidden flex-shrink-0">
-            ${getImages(p)[0] ? `<img src="${getImages(p)[0]}" class="w-full h-full object-cover" alt="" />` : '<div class="w-full h-full bg-slate-200 flex items-center justify-center"><i class="fas fa-image text-slate-400 text-xs"></i></div>'}
+            ${getImages(p)[0] ? `<img src="${escHtml(getImages(p)[0])}" class="w-full h-full object-cover" alt="" />` : '<div class="w-full h-full bg-slate-200 flex items-center justify-center"><i class="fas fa-image text-slate-400 text-xs"></i></div>'}
           </div>
           <div class="flex-1 min-w-0">
             <p class="text-sm font-medium text-slate-800 truncate">${escHtml(p.title)}</p>
             <p class="text-xs text-slate-500">${escHtml(p.area)} &bull; ${escHtml(p.category)}</p>
           </div>
           <div class="flex items-center gap-2">
-            <button onclick="toggleFeatured(${p.id}, this)" class="text-xs px-2 py-1 rounded-full font-medium ${p.is_featured ? 'bg-amber-100 text-amber-700' : 'bg-slate-100 text-slate-600'}">
+            <button type="button" onclick="toggleFeatured(${p.id}, this)" class="text-xs px-2 py-1 rounded-full font-medium ${p.is_featured ? 'bg-amber-100 text-amber-700' : 'bg-slate-100 text-slate-600'}">
               <i class="fas fa-star text-xs"></i> ${p.is_featured ? 'Featured' : 'Feature'}
             </button>
             <a href="/admin/properties/${p.id}/edit" class="text-xs font-semibold text-blue-600 hover:underline">Edit</a>
@@ -10069,31 +10696,41 @@ function adminDashboardPage(stats: any, properties: any[], inquiries: any[]): st
       </div>
     </div>
     <div class="space-y-6">
-      <!-- Homepage & PMS Quick Image Uploader -->
+      <!-- Homepage, Technology & PMS Quick Image Uploader -->
       <div class="bg-white rounded-xl border border-slate-200/80 overflow-hidden">
         <div class="px-5 py-4 border-b border-slate-100 flex items-center justify-between">
-          <h2 class="font-bold text-slate-800 text-sm flex items-center gap-2"><i class="fas fa-images text-amber-500"></i> Quick Site Image Upload</h2>
+          <h2 class="font-bold text-slate-800 text-sm flex items-center gap-2"><i class="fas fa-images text-amber-500"></i> Quick Site &amp; Page Hero Image Upload</h2>
           <a href="/admin/cms" class="text-xs font-semibold text-amber-600 hover:underline">Full CMS &rarr;</a>
         </div>
         <div class="p-5 space-y-2.5">
-          <p class="text-xs text-slate-500">Instantly upload and replace key images across the Homepage &amp; Hotel PMS banner.</p>
+          <p class="text-xs text-slate-500">Upload directly from your device or choose from the Media Library — saved immediately to the database.</p>
           <div id="dashboardCardUploadStatus" class="hidden text-xs font-medium rounded-lg px-3 py-2"></div>
-          ${[
-            {key:'hero_bg_image', label:'Homepage Hero Background', icon:'fa-panorama', color:'amber'},
-            {key:'service_img_solutions', label:'Pure Crest Technology Card', icon:'fa-laptop-code', color:'purple'},
-            {key:'service_img_virtual_support', label:'Virtual Support Service Card', icon:'fa-headset', color:'teal'},
-            {key:'pms_banner_image', label:'Hotel PMS Showcase Visual', icon:'fa-desktop', color:'indigo'},
-          ].map(({key,label,icon,color}) => `
-          <label class="flex items-center gap-3 cursor-pointer p-2.5 rounded-lg hover:bg-slate-50 border border-slate-100 hover:border-amber-300 transition-all group">
-            <div class="w-8 h-8 rounded-lg flex items-center justify-center bg-${color}-100 flex-shrink-0">
-              <i class="fas ${icon} text-${color}-600 text-xs"></i>
+          ${quickImageFields.map(({ key, label, icon, color, def }) => {
+            const currentUrl = (settings[key] && !settings[key].startsWith('data:')) ? settings[key] : def
+            return `
+          <div class="flex items-center gap-3 p-2.5 rounded-lg border border-slate-100 hover:border-amber-300 bg-slate-50/40 transition-all">
+            <div class="w-11 h-11 rounded-lg overflow-hidden bg-slate-200 flex-shrink-0 border border-slate-200 relative">
+              <img id="dash-prev-${key}" src="${escHtml(currentUrl)}" class="w-full h-full object-cover" alt="${escHtml(label)}" onerror="this.style.display='none'" />
+              <div class="w-full h-full flex items-center justify-center bg-${color}-100"><i class="fas ${icon} text-${color}-600 text-xs"></i></div>
             </div>
-            <span class="text-xs font-semibold text-slate-700 flex-1">${label}</span>
-            <span class="text-xs text-slate-400 group-hover:text-amber-600 flex items-center gap-1"><i class="fas fa-upload"></i> Change</span>
-            <input type="file" accept="image/*" class="hidden" onchange="dashUploadCard(this,'${key}','${label}')" />
-          </label>`).join('')}
+            <div class="flex-1 min-w-0">
+              <p class="text-xs font-semibold text-slate-800 truncate">${label}</p>
+              <p id="dash-url-${key}" class="text-[11px] text-slate-400 font-mono truncate">${escHtml(settings[key] || '(default image)')}</p>
+            </div>
+            <div class="flex items-center gap-1.5 flex-shrink-0">
+              <button type="button" onclick="openDashMediaPicker('setting','${key}','${label.replace(/'/g, '')}')" class="px-2.5 py-1.5 rounded-lg text-[11px] font-semibold bg-white border border-slate-200 text-slate-700 hover:border-amber-400">
+                <i class="fas fa-photo-film mr-1 text-slate-400"></i>Library
+              </button>
+              <label class="cursor-pointer px-2.5 py-1.5 rounded-lg text-[11px] font-semibold text-white" style="background:var(--navy);">
+                <i class="fas fa-upload mr-1"></i>Upload
+                <input type="file" accept="image/*" class="hidden" onchange="dashUploadCard(this,'${key}','${label.replace(/'/g, '')}')" />
+              </label>
+            </div>
+          </div>`
+          }).join('')}
         </div>
       </div>
+
       <!-- Recent Inquiries -->
       <div class="bg-white rounded-xl shadow-sm overflow-hidden">
         <div class="px-6 py-4 border-b flex items-center justify-between">
@@ -10107,36 +10744,36 @@ function adminDashboardPage(stats: any, properties: any[], inquiries: any[]): st
               <div class="flex items-center justify-between">
                 <div class="flex items-center gap-2 flex-1 min-w-0">
                   <div class="w-7 h-7 rounded-full flex items-center justify-center flex-shrink-0 text-white text-xs font-bold" style="background:var(--forest);">${(i.full_name||'?').charAt(0).toUpperCase()}</div>
-                  <p class="text-sm font-medium text-gray-800 truncate">${i.full_name}</p>
+                  <p class="text-sm font-medium text-gray-800 truncate">${escHtml(i.full_name)}</p>
                 </div>
                 <div class="flex items-center gap-2 flex-shrink-0 ml-2">
                   <span class="text-xs px-2 py-0.5 rounded-full ${i.status==='new'?'bg-red-100 text-red-700':i.status==='contacted'?'bg-blue-100 text-blue-700':'bg-emerald-100 text-emerald-700'}">${i.status}</span>
                   <i class="fas fa-chevron-down text-gray-300 text-xs dash-inq-chevron" style="transition:transform 0.2s;"></i>
                 </div>
               </div>
-              <p class="text-xs text-gray-400 mt-1 ml-9">${i.property_title||i.property_listing_id||'General Enquiry'}${i.message ? ' · '+i.message.substring(0,50)+'…' : ''}</p>
+              <p class="text-xs text-gray-400 mt-1 ml-9">${escHtml(i.property_title||i.property_listing_id||'General Enquiry')}${i.message ? ' · '+escHtml(i.message.substring(0,50))+'…' : ''}</p>
             </div>
             <div id="dash-inq-${i.id}" class="hidden bg-gray-50 border-t px-5 py-4">
               <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 mb-3">
                 <div class="space-y-1.5">
                   <p class="text-xs font-semibold text-gray-500 uppercase tracking-wide mb-1.5">Contact</p>
-                  <p class="text-sm text-gray-800"><i class="fas fa-user w-4 text-gray-400 mr-1"></i><strong>${i.full_name}</strong></p>
-                  ${i.phone ? `<p class="text-sm"><i class="fab fa-whatsapp w-4 text-green-500 mr-1"></i><a href="https://wa.me/${(i.phone||'').replace(/[^0-9]/g,'')}" target="_blank" class="text-green-600 hover:underline font-medium">${i.phone}</a></p>` : ''}
-                  ${i.email ? `<p class="text-sm"><i class="fas fa-envelope w-4 text-gray-400 mr-1"></i><a href="mailto:${i.email}" class="text-blue-600 hover:underline text-xs">${i.email}</a></p>` : ''}
+                  <p class="text-sm text-gray-800"><i class="fas fa-user w-4 text-gray-400 mr-1"></i><strong>${escHtml(i.full_name)}</strong></p>
+                  ${i.phone ? `<p class="text-sm"><i class="fab fa-whatsapp w-4 text-green-500 mr-1"></i><a href="https://wa.me/${(i.phone||'').replace(/[^0-9]/g,'')}" target="_blank" class="text-green-600 hover:underline font-medium">${escHtml(i.phone)}</a></p>` : ''}
+                  ${i.email ? `<p class="text-sm"><i class="fas fa-envelope w-4 text-gray-400 mr-1"></i><a href="mailto:${escHtml(i.email)}" class="text-blue-600 hover:underline text-xs">${escHtml(i.email)}</a></p>` : ''}
                 </div>
                 <div class="space-y-1.5">
                   <p class="text-xs font-semibold text-gray-500 uppercase tracking-wide mb-1.5">Details</p>
-                  <p class="text-sm text-gray-700"><i class="fas fa-building w-4 text-gray-400 mr-1"></i>${i.property_title||i.property_listing_id||'General'}</p>
-                  <p class="text-sm text-gray-700"><i class="fas fa-tag w-4 text-gray-400 mr-1"></i>${i.inquiry_type||'inquiry'}</p>
+                  <p class="text-sm text-gray-700"><i class="fas fa-building w-4 text-gray-400 mr-1"></i>${escHtml(i.property_title||i.property_listing_id||'General')}</p>
+                  <p class="text-sm text-gray-700"><i class="fas fa-tag w-4 text-gray-400 mr-1"></i>${escHtml(i.inquiry_type||'inquiry')}</p>
                   <p class="text-xs text-gray-400"><i class="fas fa-clock w-4 mr-1"></i>${new Date(i.created_at).toLocaleString('en-NG')}</p>
                 </div>
               </div>
-              ${i.message ? `<div class="bg-white rounded-lg border px-3 py-2.5 text-sm text-gray-700 leading-relaxed mb-3">${i.message}</div>` : ''}
+              ${i.message ? `<div class="bg-white rounded-lg border px-3 py-2.5 text-sm text-gray-700 leading-relaxed mb-3">${escHtml(i.message)}</div>` : ''}
               <div class="flex gap-2 flex-wrap">
                 ${i.phone ? `<a href="https://wa.me/${(i.phone||'').replace(/[^0-9]/g,'')}" target="_blank" class="text-xs bg-green-500 hover:bg-green-600 text-white px-3 py-1.5 rounded-lg flex items-center gap-1 transition-colors"><i class="fab fa-whatsapp"></i> WhatsApp</a>` : ''}
-                ${i.email ? `<a href="mailto:${i.email}" class="text-xs bg-blue-500 hover:bg-blue-600 text-white px-3 py-1.5 rounded-lg flex items-center gap-1 transition-colors"><i class="fas fa-envelope"></i> Email</a>` : ''}
+                ${i.email ? `<a href="mailto:${escHtml(i.email)}" class="text-xs bg-blue-500 hover:bg-blue-600 text-white px-3 py-1.5 rounded-lg flex items-center gap-1 transition-colors"><i class="fas fa-envelope"></i> Email</a>` : ''}
                 <a href="/admin/inquiries" class="text-xs bg-gray-200 hover:bg-gray-300 text-gray-700 px-3 py-1.5 rounded-lg flex items-center gap-1 transition-colors"><i class="fas fa-list"></i> All Inquiries</a>
-                <form method="POST" action="/admin/inquiries/${i.id}/delete" class="inline" onsubmit="return confirm('Delete this inquiry?')">
+                <form method="POST" action="/admin/inquiries/${i.id}/delete" class="inline">
                   <button type="submit" class="text-xs bg-red-50 hover:bg-red-100 text-red-600 border border-red-200 px-3 py-1.5 rounded-lg flex items-center gap-1 transition-colors"><i class="fas fa-trash-alt"></i> Delete</button>
                 </form>
               </div>
@@ -10146,63 +10783,203 @@ function adminDashboardPage(stats: any, properties: any[], inquiries: any[]): st
       </div>
     </div>
   </div>
+
+  <!-- Hidden file input for in-place photo replacement on Shortlets & Suites -->
+  <input type="file" id="dashReplaceFileInput" accept="image/*" class="hidden" />
+
+  <!-- Dashboard Room Add/Edit Modal -->
+  <div id="dashRoomModal" class="hidden fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4">
+    <div class="bg-white rounded-2xl max-w-xl w-full max-h-[90vh] flex flex-col overflow-hidden shadow-2xl">
+      <div class="px-5 py-4 border-b border-slate-100 flex items-center justify-between">
+        <div>
+          <h3 id="dashRoomModalTitle" class="font-bold text-slate-900 text-sm">Add Room / Suite</h3>
+          <p id="dashRoomPropLabel" class="text-xs text-slate-500 mt-0.5"></p>
+        </div>
+        <button type="button" onclick="closeDashRoomModal()" class="w-8 h-8 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-600 flex items-center justify-center"><i class="fas fa-times"></i></button>
+      </div>
+      <div class="p-5 overflow-y-auto space-y-3 flex-1">
+        <div id="dashRoomModalErr" class="hidden text-xs font-medium rounded-lg px-3 py-2 bg-red-50 text-red-700 border border-red-200"></div>
+        <input type="hidden" id="dashRoomPropId" value="" />
+        <input type="hidden" id="dashRoomEditId" value="" />
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div>
+            <label for="dashRmName" class="block text-xs font-semibold text-slate-600 mb-1">Room / Suite Name <span class="text-red-500">*</span></label>
+            <input id="dashRmName" type="text" class="w-full px-3 py-2 border border-slate-200 rounded-lg text-sm bg-white" />
+          </div>
+          <div>
+            <label for="dashRmType" class="block text-xs font-semibold text-slate-600 mb-1">Room Type</label>
+            <select id="dashRmType" class="w-full px-3 py-2 border border-slate-200 rounded-lg text-sm bg-white">
+              <option value="Serviced Apartment">Serviced Apartment</option>
+              <option value="Hotel Room">Hotel Room</option>
+              <option value="Studio">Studio</option>
+              <option value="Deluxe Room">Deluxe Room</option>
+              <option value="Executive Suite">Executive Suite</option>
+              <option value="1-Bedroom Suite">1-Bedroom Suite</option>
+              <option value="2-Bedroom Apartment">2-Bedroom Apartment</option>
+              <option value="3-Bedroom Apartment">3-Bedroom Apartment</option>
+              <option value="Penthouse Suite">Penthouse Suite</option>
+              <option value="Room">Room</option>
+            </select>
+          </div>
+          <div>
+            <label for="dashRmPrice" class="block text-xs font-semibold text-slate-600 mb-1">Price Per Night (₦)</label>
+            <input id="dashRmPrice" type="number" min="0" class="w-full px-3 py-2 border border-slate-200 rounded-lg text-sm bg-white" />
+          </div>
+          <div class="grid grid-cols-3 gap-2">
+            <div><label for="dashRmGuests" class="block text-xs font-semibold text-slate-600 mb-1">Guests</label><input id="dashRmGuests" type="number" min="1" value="2" class="w-full px-2.5 py-2 border border-slate-200 rounded-lg text-sm bg-white" /></div>
+            <div><label for="dashRmBeds" class="block text-xs font-semibold text-slate-600 mb-1">Beds</label><input id="dashRmBeds" type="number" min="0" value="1" class="w-full px-2.5 py-2 border border-slate-200 rounded-lg text-sm bg-white" /></div>
+            <div><label for="dashRmBaths" class="block text-xs font-semibold text-slate-600 mb-1">Baths</label><input id="dashRmBaths" type="number" min="0" value="1" class="w-full px-2.5 py-2 border border-slate-200 rounded-lg text-sm bg-white" /></div>
+          </div>
+        </div>
+        <div>
+          <label for="dashRmDesc" class="block text-xs font-semibold text-slate-600 mb-1">Room Description</label>
+          <textarea id="dashRmDesc" rows="2" class="w-full px-3 py-2 border border-slate-200 rounded-lg text-sm bg-white"></textarea>
+        </div>
+        <div>
+          <label for="dashRmAmenities" class="block text-xs font-semibold text-slate-600 mb-1">Room Amenities <span class="text-slate-400 font-normal">(one per line)</span></label>
+          <textarea id="dashRmAmenities" rows="2" class="w-full px-3 py-2 border border-slate-200 rounded-lg text-sm bg-white"></textarea>
+        </div>
+        <div class="flex items-center gap-2 pt-1">
+          <input type="checkbox" id="dashRmAvailable" checked class="w-4 h-4 accent-emerald-600" />
+          <label for="dashRmAvailable" class="text-xs font-semibold text-slate-700">Room is currently available for booking</label>
+        </div>
+      </div>
+      <div class="px-5 py-3.5 border-t border-slate-100 bg-slate-50 flex items-center justify-end gap-2">
+        <button type="button" onclick="closeDashRoomModal()" class="px-4 py-2 rounded-lg text-xs font-semibold bg-slate-200 text-slate-700 hover:bg-slate-300">Cancel</button>
+        <button type="button" id="dashRoomSaveBtn" onclick="saveDashRoom()" class="px-5 py-2 rounded-lg text-xs font-semibold text-white btn-gold">
+          <i class="fas fa-check mr-1"></i>Save Room
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Media Library Picker Modal -->
+  <div id="dashMediaModal" class="hidden fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4">
+    <div class="bg-white rounded-2xl max-w-4xl w-full max-h-[85vh] flex flex-col overflow-hidden shadow-2xl">
+      <div class="px-5 py-4 border-b border-slate-100 flex items-center justify-between">
+        <div>
+          <h3 class="font-bold text-slate-900 text-sm">Choose Image from Media Library</h3>
+          <p id="dashMediaTargetLabel" class="text-xs text-slate-500 mt-0.5"></p>
+        </div>
+        <button type="button" onclick="closeDashMediaPicker()" class="w-8 h-8 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-600 flex items-center justify-center"><i class="fas fa-times"></i></button>
+      </div>
+      <div id="dashMediaGrid" class="p-5 overflow-y-auto grid grid-cols-2 sm:grid-cols-4 md:grid-cols-5 gap-3 flex-1"></div>
+    </div>
+  </div>
+
   <script>
+    var DASH_SHORTLETS = ${shortletsJson};
+    var dashPickerCtx = null;
+    var dashReplaceCtx = null;
+
+    function isDashImageFile(file) {
+      if (!file) return false;
+      if (file.type && file.type.startsWith('image/')) return true;
+      var n = (file.name || '').toLowerCase();
+      return /\\.(jpe?g|png|webp|gif|avif|heic|heif|bmp)$/.test(n);
+    }
+
+    async function parseDashJson(res) {
+      var txt = await res.text();
+      try { return JSON.parse(txt); }
+      catch(_) { return { success: false, error: res.ok ? 'Invalid server response.' : ('Server returned HTTP ' + res.status) }; }
+    }
+
     function toggleDashInq(panelId, rowEl) {
-      const panel = document.getElementById(panelId);
+      var panel = document.getElementById(panelId);
       if (!panel) return;
-      const chevron = rowEl.querySelector('.dash-inq-chevron');
-      const isHidden = panel.classList.contains('hidden');
+      var chevron = rowEl.querySelector('.dash-inq-chevron');
+      var isHidden = panel.classList.contains('hidden');
       panel.classList.toggle('hidden', !isHidden);
       if (chevron) chevron.style.transform = isHidden ? 'rotate(180deg)' : '';
     }
+
     async function toggleFeatured(id, btn) {
       try {
-        const res = await fetch('/admin/properties/'+id+'/toggle-featured', { method:'POST' });
-        const data = await res.json();
-        if(data.success) { btn.className = data.is_featured ? 'text-xs px-2 py-1 rounded-full font-medium bg-amber-100 text-amber-700' : 'text-xs px-2 py-1 rounded-full font-medium bg-gray-100 text-gray-600'; btn.innerHTML = '<i class="fas fa-star text-xs"></i> '+(data.is_featured?'Featured':'Feature'); }
+        var res = await fetch('/admin/properties/'+id+'/toggle-featured', { method:'POST', credentials:'same-origin' });
+        var data = await parseDashJson(res);
+        if(data.success) {
+          btn.className = data.is_featured ? 'text-xs px-2 py-1 rounded-full font-medium bg-amber-100 text-amber-700' : 'text-xs px-2 py-1 rounded-full font-medium bg-slate-100 text-slate-600';
+          btn.innerHTML = '<i class="fas fa-star text-xs"></i> '+(data.is_featured?'Featured':'Feature');
+        }
       } catch(e) {}
     }
+
     function compressDashImage(file) {
-      return new Promise((resolve) => {
-        if (!file.type.startsWith('image/') || file.type === 'image/gif' || file.size < 350 * 1024) return resolve(file);
-        const img = new Image();
-        const url = URL.createObjectURL(file);
-        img.onload = () => {
-          URL.revokeObjectURL(url);
-          const maxDim = 1600;
-          let w = img.naturalWidth, h = img.naturalHeight;
-          if (w > maxDim || h > maxDim) {
-            if (w >= h) { h = Math.round(h * maxDim / w); w = maxDim; }
-            else { w = Math.round(w * maxDim / h); h = maxDim; }
+      return new Promise(function(resolve) {
+        if (!isDashImageFile(file)) return resolve(file);
+        if (file.type === 'image/gif' || file.type === 'image/svg+xml' || file.size < 280 * 1024) return resolve(file);
+        var objUrl = URL.createObjectURL(file);
+        var img = new Image();
+        img.onload = async function() {
+          URL.revokeObjectURL(objUrl);
+          var w = img.naturalWidth || img.width;
+          var h = img.naturalHeight || img.height;
+          if (!w || !h) return resolve(file);
+          var isPng = file.type === 'image/png' || /\\.png$/i.test(file.name || '');
+          var base = (file.name || 'photo').replace(/\\.[^.]+$/, '');
+          var dims = [1600, 1280, 1024, 800, 640];
+          var quals = [0.82, 0.72, 0.62, 0.50, 0.42];
+          var bestBlob = null;
+          var bestType = 'image/jpeg';
+          async function tryEncode(mime) {
+            for (var i = 0; i < dims.length; i++) {
+              var scale = Math.min(1, dims[i] / Math.max(w, h));
+              var canvas = document.createElement('canvas');
+              canvas.width = Math.max(1, Math.round(w * scale));
+              canvas.height = Math.max(1, Math.round(h * scale));
+              var ctx = canvas.getContext('2d');
+              if (!ctx) break;
+              if (mime === 'image/jpeg') { ctx.fillStyle = '#ffffff'; ctx.fillRect(0, 0, canvas.width, canvas.height); }
+              ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+              var blob = await new Promise(function(r) { canvas.toBlob(r, mime, quals[i]); });
+              if (blob && (!bestBlob || blob.size < bestBlob.size)) { bestBlob = blob; bestType = mime; }
+              if (blob && blob.size <= 420 * 1024) break;
+            }
           }
-          const canvas = document.createElement('canvas');
-          canvas.width = w; canvas.height = h;
-          canvas.getContext('2d').drawImage(img, 0, 0, w, h);
-          canvas.toBlob((blob) => {
-            if (!blob) return resolve(file);
-            resolve(new File([blob], file.name.replace(/\.[^.]+$/, '.jpg'), { type: 'image/jpeg' }));
-          }, 'image/jpeg', 0.84);
+          if (isPng) await tryEncode('image/webp');
+          if (!bestBlob || bestBlob.size > 900 * 1024 || bestBlob.size >= file.size) {
+            await tryEncode('image/jpeg');
+          }
+          if (!bestBlob || (bestBlob.size >= file.size && file.size <= 1600 * 1024)) return resolve(file);
+          var ext = bestType === 'image/webp' ? '.webp' : '.jpg';
+          try { resolve(new File([bestBlob], base + ext, { type: bestType })); } catch(_) { resolve(file); }
         };
-        img.onerror = () => { URL.revokeObjectURL(url); resolve(file); };
-        img.src = url;
+        img.onerror = function() { URL.revokeObjectURL(objUrl); resolve(file); };
+        img.src = objUrl;
       });
     }
+
+    function showShortletStatus(msg, isErr) {
+      var el = document.getElementById('dashShortletsStatus');
+      if (!el) return;
+      el.className = 'mx-5 mt-4 text-xs font-medium rounded-lg px-3 py-2 ' + (isErr ? 'bg-red-50 text-red-700 border border-red-200' : 'bg-emerald-50 text-emerald-700 border border-emerald-200');
+      el.textContent = msg;
+      el.classList.remove('hidden');
+      clearTimeout(el._t);
+      el._t = setTimeout(function() { el.classList.add('hidden'); }, 5000);
+    }
+
     async function dashUploadCard(input, key, label) {
-      const rawFile = input.files[0]; if(!rawFile) return;
-      const statusEl = document.getElementById('dashboardCardUploadStatus');
+      var rawFile = input.files && input.files[0]; if(!rawFile) return;
+      var statusEl = document.getElementById('dashboardCardUploadStatus');
       statusEl.className = 'text-xs font-medium rounded-lg px-3 py-2 bg-blue-50 text-blue-700';
       statusEl.textContent = 'Optimising & uploading ' + label + '...';
       statusEl.classList.remove('hidden');
-      const file = await compressDashImage(rawFile);
-      const fd = new FormData();
+      var file = await compressDashImage(rawFile);
+      var fd = new FormData();
       fd.append('image', file);
       fd.append('setting_key', key);
       try {
-        const res  = await fetch('/api/upload-service-image', {method:'POST', body:fd});
-        const data = await res.json();
-        if(data.success) {
+        var res  = await fetch('/api/upload-service-image', { method:'POST', body:fd, credentials:'same-origin' });
+        var data = await parseDashJson(res);
+        if(data.success && data.url) {
+          var prevImg = document.getElementById('dash-prev-' + key);
+          var urlEl = document.getElementById('dash-url-' + key);
+          if (prevImg) { prevImg.src = data.url + '?v=' + Date.now(); prevImg.style.display = 'block'; }
+          if (urlEl) urlEl.textContent = data.url;
           statusEl.className = 'text-xs font-medium rounded-lg px-3 py-2 bg-emerald-50 text-emerald-700';
-          statusEl.textContent = label + ' updated and saved to live site.';
+          statusEl.textContent = label + ' uploaded & saved directly to database.';
         } else {
           statusEl.className = 'text-xs font-medium rounded-lg px-3 py-2 bg-red-50 text-red-700';
           statusEl.textContent = 'Error: ' + (data.error || 'Upload failed');
@@ -10211,9 +10988,456 @@ function adminDashboardPage(stats: any, properties: any[], inquiries: any[]): st
         statusEl.className = 'text-xs font-medium rounded-lg px-3 py-2 bg-red-50 text-red-700';
         statusEl.textContent = 'Network error. Please try again.';
       }
-      setTimeout(() => statusEl.classList.add('hidden'), 6000);
+      setTimeout(function() { statusEl.classList.add('hidden'); }, 6000);
       input.value = '';
     }
+
+    function escapeDashHtml(s) {
+      return String(s || '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+    }
+
+    function renderThumbGrid(urls, targetType, targetId) {
+      if (!urls || !urls.length) {
+        return '<div class="rounded-lg border border-dashed border-slate-200 py-4 px-3 text-center text-xs text-slate-400">No photos yet — upload or pick from library.</div>';
+      }
+      return '<div class="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-6 gap-2.5">' + urls.map(function(u, idx) {
+        var safeUrl = escapeDashHtml(u);
+        return '<div class="group relative rounded-lg overflow-hidden border border-slate-200 bg-slate-100">' +
+          '<div style="aspect-ratio:4/3; overflow:hidden; position:relative;">' +
+            '<img src="' + safeUrl + '" class="w-full h-full object-cover" loading="lazy" />' +
+            (idx === 0 ? '<span class="absolute top-1 left-1 text-[9px] font-bold px-1.5 py-0.5 rounded bg-amber-500 text-white shadow">Cover</span>' : '') +
+          '</div>' +
+          '<div class="flex items-center justify-between gap-1 p-1.5 bg-white border-t border-slate-100">' +
+            '<div class="flex items-center gap-1">' +
+              '<button type="button" onclick="triggerDashReplace(\\'' + targetType + '\\',' + targetId + ',' + idx + ')" title="Change / Replace photo" class="px-1.5 py-1 rounded text-[10px] font-semibold bg-slate-100 hover:bg-blue-50 text-slate-700 hover:text-blue-700"><i class="fas fa-sync-alt"></i></button>' +
+              (idx > 0 ? '<button type="button" onclick="setDashCover(\\'' + targetType + '\\',' + targetId + ',' + idx + ')" title="Set as cover" class="px-1.5 py-1 rounded text-[10px] font-semibold bg-slate-100 hover:bg-amber-50 text-slate-700 hover:text-amber-700"><i class="fas fa-star"></i></button>' : '') +
+            '</div>' +
+            '<button type="button" onclick="deleteDashShortletImg(\\'' + targetType + '\\',' + targetId + ',' + idx + ')" title="Delete photo" class="px-1.5 py-1 rounded text-[10px] font-semibold bg-red-50 hover:bg-red-100 text-red-600"><i class="fas fa-trash-alt"></i></button>' +
+          '</div>' +
+        '</div>';
+      }).join('') + '</div>';
+    }
+
+    function renderDashShortlets() {
+      var container = document.getElementById('dashShortletsContainer');
+      if (!container) return;
+      if (!DASH_SHORTLETS.length) {
+        container.innerHTML = '<div class="rounded-xl border border-dashed border-slate-200 p-6 text-center text-xs text-slate-400">No shortlet properties found yet. Click <strong>+ New Shortlet</strong> above to create one.</div>';
+        return;
+      }
+      container.innerHTML = DASH_SHORTLETS.map(function(sp) {
+        var roomsHtml = (sp.rooms || []).map(function(rm) {
+          var priceTxt = rm.price_per_night ? ('₦' + Number(rm.price_per_night).toLocaleString('en-NG') + '/night') : '';
+          return '<div class="rounded-xl border border-slate-200 bg-slate-50/60 p-3.5">' +
+            '<div class="flex flex-wrap items-center justify-between gap-2 mb-2.5">' +
+              '<div>' +
+                '<p class="text-xs font-bold text-slate-800">' + escapeDashHtml(rm.room_name) + ' <span class="text-[11px] font-normal text-slate-500">(' + escapeDashHtml(rm.room_type) + (priceTxt ? ' · ' + priceTxt : '') + ')</span></p>' +
+                '<p class="text-[11px] text-slate-500">' + (rm.images ? rm.images.length : 0) + ' room photo(s) · ' + (rm.max_guests || 2) + ' Guests · ' + (rm.bedrooms || 1) + ' Bed</p>' +
+              '</div>' +
+              '<div class="flex flex-wrap items-center gap-1.5">' +
+                '<button type="button" onclick="openDashRoomModal(' + sp.id + ',' + rm.id + ')" class="px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-white border border-slate-200 text-slate-700 hover:bg-slate-100"><i class="fas fa-pen mr-1 text-slate-500"></i>Edit Room</button>' +
+                '<button type="button" onclick="openDashMediaPicker(\\'room\\',' + rm.id + ',\\'' + escapeDashHtml(rm.room_name).replace(/\\'/g,'') + '\\')" class="px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-white border border-slate-200 text-slate-700 hover:border-amber-400"><i class="fas fa-photo-film mr-1 text-slate-400"></i>Library</button>' +
+                '<label class="cursor-pointer px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-violet-600 hover:bg-violet-700 text-white">' +
+                  '<i class="fas fa-plus mr-1"></i>Add Photo' +
+                  '<input type="file" accept="image/*" multiple class="hidden" onchange="uploadDashShortletImgs(this,\\'room\\',' + rm.id + ')" />' +
+                '</label>' +
+                '<button type="button" onclick="deleteDashRoom(' + sp.id + ',' + rm.id + ',this)" class="px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-red-50 hover:bg-red-100 text-red-600 border border-red-200"><i class="fas fa-trash-alt mr-1"></i>Delete</button>' +
+              '</div>' +
+            '</div>' +
+            renderThumbGrid(rm.images || [], 'room', rm.id) +
+          '</div>';
+        }).join('');
+
+        return '<div class="rounded-xl border border-slate-200 p-4 space-y-4">' +
+          '<div class="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3">' +
+            '<div>' +
+              '<h3 class="text-sm font-bold text-slate-900">' + escapeDashHtml(sp.title) + '</h3>' +
+              '<p class="text-xs text-slate-500">' + escapeDashHtml([sp.area, sp.city].filter(Boolean).join(', ')) + ' · ' + (sp.images ? sp.images.length : 0) + ' gallery photo(s) · ' + (sp.rooms ? sp.rooms.length : 0) + ' room(s)</p>' +
+            '</div>' +
+            '<div class="flex flex-wrap items-center gap-2">' +
+              '<button type="button" onclick="openDashRoomModal(' + sp.id + ',null)" class="px-3 py-1.5 rounded-lg text-xs font-semibold bg-violet-600 hover:bg-violet-700 text-white"><i class="fas fa-bed mr-1"></i>+ Add Room / Suite</button>' +
+              '<button type="button" onclick="openDashMediaPicker(\\'property\\',' + sp.id + ',\\'' + escapeDashHtml(sp.title).replace(/\\'/g,'') + '\\')" class="px-2.5 py-1.5 rounded-lg text-xs font-semibold bg-white border border-slate-200 text-slate-700 hover:border-amber-400"><i class="fas fa-photo-film mr-1 text-slate-400"></i>Add from Library</button>' +
+              '<label class="cursor-pointer px-3 py-1.5 rounded-lg text-xs font-semibold text-white" style="background:var(--navy);">' +
+                '<i class="fas fa-upload mr-1"></i>Upload Property Photos' +
+                '<input type="file" accept="image/*" multiple class="hidden" onchange="uploadDashShortletImgs(this,\\'property\\',' + sp.id + ')" />' +
+              '</label>' +
+              '<a href="/admin/properties/' + sp.id + '/edit" class="px-3 py-1.5 rounded-lg text-xs font-semibold bg-slate-100 text-slate-700 hover:bg-slate-200">Full Edit</a>' +
+            '</div>' +
+          '</div>' +
+          '<div>' +
+            '<p class="text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-2">Property Gallery Photos</p>' +
+            renderThumbGrid(sp.images || [], 'property', sp.id) +
+          '</div>' +
+          (roomsHtml
+            ? '<div class="space-y-3 pt-1"><p class="text-[11px] font-bold uppercase tracking-wider text-slate-500">Suites &amp; Room Photos</p>' + roomsHtml + '</div>'
+            : '<div class="rounded-lg border border-dashed border-slate-200 py-4 px-3 text-center text-xs text-slate-400">No rooms/suites added yet — click <strong>+ Add Room / Suite</strong> above to add suites and room photos.</div>') +
+        '</div>';
+      }).join('');
+    }
+
+    function findShortletTarget(targetType, targetId) {
+      if (targetType === 'property') {
+        return DASH_SHORTLETS.find(function(p) { return Number(p.id) === Number(targetId); });
+      }
+      for (var i = 0; i < DASH_SHORTLETS.length; i++) {
+        var rms = DASH_SHORTLETS[i].rooms || [];
+        for (var j = 0; j < rms.length; j++) {
+          if (Number(rms[j].id) === Number(targetId)) return rms[j];
+        }
+      }
+      return null;
+    }
+
+    window.openDashRoomModal = function(propId, roomId) {
+      var sp = DASH_SHORTLETS.find(function(p) { return Number(p.id) === Number(propId); });
+      if (!sp) return;
+      var rm = roomId ? (sp.rooms || []).find(function(r) { return Number(r.id) === Number(roomId); }) : null;
+      var modal = document.getElementById('dashRoomModal');
+      if (!modal) return;
+      document.getElementById('dashRoomModalErr')?.classList.add('hidden');
+      document.getElementById('dashRoomModalTitle').textContent = rm ? ('Edit Room: ' + rm.room_name) : 'Add Room / Suite';
+      document.getElementById('dashRoomPropLabel').textContent = sp.title || '';
+      document.getElementById('dashRoomPropId').value = String(propId);
+      document.getElementById('dashRoomEditId').value = rm ? String(rm.id) : '';
+      document.getElementById('dashRmName').value = rm ? (rm.room_name || '') : '';
+      document.getElementById('dashRmType').value = rm ? (rm.room_type || 'Suite') : 'Executive Suite';
+      document.getElementById('dashRmPrice').value = rm && rm.price_per_night ? String(rm.price_per_night) : '';
+      document.getElementById('dashRmGuests').value = rm ? String(rm.max_guests || 2) : '2';
+      document.getElementById('dashRmBeds').value = rm ? String(rm.bedrooms || 1) : '1';
+      document.getElementById('dashRmBaths').value = rm ? String(rm.bathrooms || 1) : '1';
+      document.getElementById('dashRmDesc').value = rm ? (rm.description || '') : '';
+      document.getElementById('dashRmAmenities').value = rm && Array.isArray(rm.amenities) ? rm.amenities.join('\\n') : '';
+      document.getElementById('dashRmAvailable').checked = rm ? (rm.is_available !== 0) : true;
+      modal.classList.remove('hidden');
+    };
+
+    window.closeDashRoomModal = function() {
+      var modal = document.getElementById('dashRoomModal');
+      if (modal) modal.classList.add('hidden');
+    };
+
+    window.saveDashRoom = async function() {
+      var errEl = document.getElementById('dashRoomModalErr');
+      var propId = Number(document.getElementById('dashRoomPropId')?.value || 0);
+      var editId = Number(document.getElementById('dashRoomEditId')?.value || 0);
+      var roomName = (document.getElementById('dashRmName')?.value || '').trim();
+      if (!roomName) {
+        if (errEl) { errEl.textContent = 'Room name is required.'; errEl.classList.remove('hidden'); }
+        return;
+      }
+      var sp = DASH_SHORTLETS.find(function(p) { return Number(p.id) === propId; });
+      if (!sp) return;
+      var existingRm = editId ? (sp.rooms || []).find(function(r) { return Number(r.id) === editId; }) : null;
+      var payload = {
+        room_name: roomName,
+        room_type: document.getElementById('dashRmType')?.value || 'Suite',
+        description: (document.getElementById('dashRmDesc')?.value || '').trim(),
+        price_per_night: parseFloat(document.getElementById('dashRmPrice')?.value || '0') || 0,
+        max_guests: parseInt(document.getElementById('dashRmGuests')?.value || '2') || 2,
+        bedrooms: parseInt(document.getElementById('dashRmBeds')?.value || '1') || 1,
+        bathrooms: parseInt(document.getElementById('dashRmBaths')?.value || '1') || 1,
+        amenities: (document.getElementById('dashRmAmenities')?.value || '').split('\\n').map(function(s) { return s.trim(); }).filter(Boolean),
+        images: existingRm && Array.isArray(existingRm.images) ? existingRm.images : [],
+        is_available: document.getElementById('dashRmAvailable')?.checked ? 1 : 0,
+        sort_order: existingRm ? (existingRm.sort_order || 0) : ((sp.rooms || []).length)
+      };
+      var btn = document.getElementById('dashRoomSaveBtn');
+      if (btn) { btn.disabled = true; btn.innerHTML = '<i class="fas fa-spinner fa-spin mr-1"></i>Saving...'; }
+      try {
+        var endpoint = editId ? ('/api/rooms/' + editId + '/update') : ('/api/properties/' + propId + '/rooms');
+        var res = await fetch(endpoint, {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload)
+        });
+        var data = await parseDashJson(res);
+        if (data.success && data.room) {
+          var savedImgs = [];
+          try { savedImgs = Array.isArray(data.room.images) ? data.room.images : JSON.parse(data.room.images || '[]'); } catch(_) { savedImgs = payload.images; }
+          var savedAmens = [];
+          try { savedAmens = Array.isArray(data.room.amenities) ? data.room.amenities : JSON.parse(data.room.amenities || '[]'); } catch(_) { savedAmens = payload.amenities; }
+          var normalized = {
+            id: data.room.id,
+            room_name: data.room.room_name || payload.room_name,
+            room_type: data.room.room_type || payload.room_type,
+            description: data.room.description || '',
+            price_per_night: Number(data.room.price_per_night) || 0,
+            max_guests: Number(data.room.max_guests) || 2,
+            bedrooms: Number(data.room.bedrooms) || 1,
+            bathrooms: Number(data.room.bathrooms) || 1,
+            amenities: savedAmens,
+            is_available: data.room.is_available === 0 ? 0 : 1,
+            images: savedImgs
+          };
+          if (!Array.isArray(sp.rooms)) sp.rooms = [];
+          if (editId) {
+            sp.rooms = sp.rooms.map(function(r) { return Number(r.id) === editId ? normalized : r; });
+          } else {
+            sp.rooms.push(normalized);
+          }
+          closeDashRoomModal();
+          renderDashShortlets();
+          showShortletStatus(editId ? 'Room updated & saved to database.' : 'Room added! You can now upload room photos.', false);
+        } else {
+          if (errEl) { errEl.textContent = data.error || 'Could not save room.'; errEl.classList.remove('hidden'); }
+        }
+      } catch(e) {
+        if (errEl) { errEl.textContent = 'Network error saving room.'; errEl.classList.remove('hidden'); }
+      }
+      if (btn) { btn.disabled = false; btn.innerHTML = '<i class="fas fa-check mr-1"></i>Save Room'; }
+    };
+
+    window.deleteDashRoom = async function(propId, roomId, btn) {
+      if (btn && !btn.dataset.armed) {
+        btn.dataset.armed = '1';
+        btn.innerHTML = '<i class="fas fa-exclamation-triangle mr-1"></i>Confirm?';
+        setTimeout(function() { if (btn) { delete btn.dataset.armed; btn.innerHTML = '<i class="fas fa-trash-alt mr-1"></i>Delete'; } }, 3200);
+        return;
+      }
+      try {
+        var res = await fetch('/api/rooms/' + roomId + '/delete', { method: 'POST', credentials: 'same-origin' });
+        var data = await parseDashJson(res);
+        if (data.success) {
+          var sp = DASH_SHORTLETS.find(function(p) { return Number(p.id) === Number(propId); });
+          if (sp && Array.isArray(sp.rooms)) {
+            sp.rooms = sp.rooms.filter(function(r) { return Number(r.id) !== Number(roomId); });
+          }
+          renderDashShortlets();
+          showShortletStatus('Room deleted from database.', false);
+        } else {
+          showShortletStatus('Error: ' + (data.error || 'Could not delete room.'), true);
+        }
+      } catch(e) {
+        showShortletStatus('Network error deleting room.', true);
+      }
+    };
+
+    async function persistShortletTargetImages(targetType, targetId, urls, successMsg) {
+      var endpoint = targetType === 'room' ? ('/api/rooms/' + targetId + '/images/sync') : ('/api/properties/' + targetId + '/images/sync');
+      var res = await fetch(endpoint, {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ images: urls })
+      });
+      var data = await parseDashJson(res);
+      if (data.success) {
+        var t = findShortletTarget(targetType, targetId);
+        if (t) t.images = data.images || urls;
+        renderDashShortlets();
+        if (successMsg) showShortletStatus(successMsg, false);
+      } else {
+        showShortletStatus('Error: ' + (data.error || 'Could not update images in database.'), true);
+      }
+    }
+
+    window.uploadDashShortletImgs = async function(input, targetType, targetId) {
+      var files = Array.from(input.files || []);
+      if (!files.length) return;
+      showShortletStatus('Optimizing & uploading ' + files.length + ' photo(s)...', false);
+      var okCount = 0;
+      for (var i = 0; i < files.length; i++) {
+        var ready = await compressDashImage(files[i]);
+        var fd = new FormData();
+        fd.append('image', ready);
+        if (targetType === 'room') fd.append('room_id', String(targetId));
+        else fd.append('property_id', String(targetId));
+        try {
+          var res = await fetch('/api/upload-image', { method: 'POST', body: fd, credentials: 'same-origin' });
+          var data = await parseDashJson(res);
+          if (data.success && data.url) {
+            okCount++;
+            var t = findShortletTarget(targetType, targetId);
+            if (t) {
+              if (Array.isArray(data.images)) t.images = data.images;
+              else t.images = (t.images || []).concat([data.url]);
+            }
+          } else {
+            showShortletStatus('Upload failed: ' + (data.error || 'Unknown error'), true);
+          }
+        } catch(e) {
+          showShortletStatus('Network error uploading photo.', true);
+        }
+      }
+      input.value = '';
+      renderDashShortlets();
+      if (okCount > 0) showShortletStatus(okCount + ' photo(s) uploaded and saved to database.', false);
+    };
+
+    window.triggerDashReplace = function(targetType, targetId, idx) {
+      dashReplaceCtx = { targetType: targetType, targetId: targetId, idx: idx };
+      var inp = document.getElementById('dashReplaceFileInput');
+      if (inp) { inp.value = ''; inp.click(); }
+    };
+
+    document.getElementById('dashReplaceFileInput')?.addEventListener('change', async function() {
+      var raw = this.files && this.files[0];
+      if (!raw || !dashReplaceCtx) return;
+      var ctx = dashReplaceCtx;
+      dashReplaceCtx = null;
+      showShortletStatus('Optimizing & replacing photo...', false);
+      var ready = await compressDashImage(raw);
+      var fd = new FormData();
+      fd.append('image', ready);
+      if (ctx.targetType === 'room') fd.append('room_id', String(ctx.targetId));
+      else fd.append('property_id', String(ctx.targetId));
+      fd.append('replace_index', String(ctx.idx));
+      try {
+        var res = await fetch('/api/upload-image', { method: 'POST', body: fd, credentials: 'same-origin' });
+        var data = await parseDashJson(res);
+        if (data.success && data.url) {
+          var t = findShortletTarget(ctx.targetType, ctx.targetId);
+          if (t) {
+            if (Array.isArray(data.images)) t.images = data.images;
+            else {
+              var arr = (t.images || []).slice();
+              arr[ctx.idx] = data.url;
+              t.images = arr;
+            }
+          }
+          renderDashShortlets();
+          showShortletStatus('Photo replaced & saved to database.', false);
+        } else {
+          showShortletStatus('Replace failed: ' + (data.error || 'Unknown error'), true);
+        }
+      } catch(e) {
+        showShortletStatus('Network error replacing photo.', true);
+      }
+      this.value = '';
+    });
+
+    window.setDashCover = async function(targetType, targetId, idx) {
+      var t = findShortletTarget(targetType, targetId);
+      if (!t || !t.images || idx <= 0 || idx >= t.images.length) return;
+      var arr = t.images.slice();
+      var chosen = arr.splice(idx, 1)[0];
+      arr.unshift(chosen);
+      await persistShortletTargetImages(targetType, targetId, arr, 'Cover photo updated in database.');
+    };
+
+    window.deleteDashShortletImg = async function(targetType, targetId, idx) {
+      var t = findShortletTarget(targetType, targetId);
+      if (!t || !t.images) return;
+      var arr = t.images.slice();
+      arr.splice(idx, 1);
+      await persistShortletTargetImages(targetType, targetId, arr, 'Photo removed from gallery.');
+    };
+
+    window.openDashMediaPicker = async function(kind, target, label) {
+      dashPickerCtx = { kind: kind, target: target, label: label };
+      var modal = document.getElementById('dashMediaModal');
+      var lblEl = document.getElementById('dashMediaTargetLabel');
+      var grid = document.getElementById('dashMediaGrid');
+      if (!modal || !grid) return;
+      if (lblEl) lblEl.textContent = 'Select an uploaded image for: ' + label;
+      grid.innerHTML = '<div class="col-span-full py-10 text-center text-xs text-slate-400"><i class="fas fa-spinner fa-spin mr-1"></i> Loading media library...</div>';
+      modal.classList.remove('hidden');
+      try {
+        var res = await fetch('/api/media?type=image', { credentials: 'same-origin' });
+        var data = await parseDashJson(res);
+        var items = data.items || [];
+        if (!items.length) {
+          grid.innerHTML = '<div class="col-span-full py-10 text-center text-xs text-slate-400">No images in Media Library yet.</div>';
+          return;
+        }
+        grid.innerHTML = items.map(function(m) {
+          var url = escapeDashHtml(m.display_url || m.file_url || ('/api/media/' + m.id));
+          return '<button type="button" onclick="applyDashMediaPick(\\'' + url.replace(/'/g, '') + '\\')" class="group text-left rounded-lg overflow-hidden border border-slate-200 hover:border-amber-500 bg-white transition-all">' +
+            '<div style="aspect-ratio:4/3; overflow:hidden;"><img src="' + url + '" class="w-full h-full object-cover" loading="lazy" /></div>' +
+            '<p class="p-1.5 text-[10px] font-medium text-slate-700 truncate">' + escapeDashHtml(m.linked_label || m.file_name || 'Image') + '</p>' +
+          '</button>';
+        }).join('');
+      } catch(e) {
+        grid.innerHTML = '<div class="col-span-full py-10 text-center text-xs text-red-500">Could not load media library.</div>';
+      }
+    };
+
+    window.closeDashMediaPicker = function() {
+      var modal = document.getElementById('dashMediaModal');
+      if (modal) modal.classList.add('hidden');
+      dashPickerCtx = null;
+    };
+
+    window.applyDashMediaPick = async function(url) {
+      if (!dashPickerCtx) return;
+      var ctx = dashPickerCtx;
+      closeDashMediaPicker();
+      if (ctx.kind === 'setting') {
+        var fd = new FormData();
+        fd.append('_tab', 'cms');
+        fd.append(ctx.target, url);
+        try {
+          await fetch('/admin/cms/save', { method: 'POST', body: fd, credentials: 'same-origin' });
+          var prevImg = document.getElementById('dash-prev-' + ctx.target);
+          var urlEl = document.getElementById('dash-url-' + ctx.target);
+          if (prevImg) { prevImg.src = url; prevImg.style.display = 'block'; }
+          if (urlEl) urlEl.textContent = url;
+          var statusEl = document.getElementById('dashboardCardUploadStatus');
+          if (statusEl) {
+            statusEl.className = 'text-xs font-medium rounded-lg px-3 py-2 bg-emerald-50 text-emerald-700';
+            statusEl.textContent = ctx.label + ' updated from Media Library.';
+            statusEl.classList.remove('hidden');
+            setTimeout(function() { statusEl.classList.add('hidden'); }, 5000);
+          }
+        } catch(e) {}
+      } else {
+        var t = findShortletTarget(ctx.kind, ctx.target);
+        var next = (t && Array.isArray(t.images) ? t.images : []).slice();
+        if (next.indexOf(url) === -1) next.push(url);
+        await persistShortletTargetImages(ctx.kind, ctx.target, next, 'Image added from Media Library & saved.');
+      }
+    };
+
+    window.saveDashShortletCta = async function() {
+      var btn = document.getElementById('dashShortletCtaSaveBtn');
+      var statusEl = document.getElementById('dashShortletCtaStatus');
+      var primaryText = (document.getElementById('dashShortletCtaText')?.value || '').trim() || 'Book Now';
+      var primaryUrl = (document.getElementById('dashShortletCtaUrl')?.value || '').trim();
+      var secondaryText = (document.getElementById('dashShortletSecondaryText')?.value || '').trim() || 'Check Dates & Rates';
+      var secondaryUrl = (document.getElementById('dashShortletSecondaryUrl')?.value || '').trim();
+      if (btn) { btn.disabled = true; btn.innerHTML = '<i class="fas fa-spinner fa-spin mr-1"></i>Saving...'; }
+      try {
+        var fd = new FormData();
+        fd.append('_tab', 'homepage');
+        fd.append('_json', '1');
+        fd.append('shortlet_cta_text', primaryText);
+        fd.append('shortlet_cta_url', primaryUrl);
+        fd.append('shortlet_secondary_cta_text', secondaryText);
+        fd.append('shortlet_secondary_cta_url', secondaryUrl);
+        var res = await fetch('/admin/cms/save', { method: 'POST', body: fd, credentials: 'same-origin' });
+        var data = await parseDashJson(res);
+        if (statusEl) {
+          statusEl.className = data.success
+            ? 'mb-3 text-xs font-medium rounded-lg px-3 py-2 bg-emerald-50 text-emerald-700 border border-emerald-200'
+            : 'mb-3 text-xs font-medium rounded-lg px-3 py-2 bg-red-50 text-red-700 border border-red-200';
+          statusEl.textContent = data.success ? 'Homepage Featured Shortlet button saved & live.' : (data.error || 'Could not save button settings.');
+          statusEl.classList.remove('hidden');
+          setTimeout(function() { statusEl.classList.add('hidden'); }, 5000);
+        }
+      } catch(e) {
+        if (statusEl) {
+          statusEl.className = 'mb-3 text-xs font-medium rounded-lg px-3 py-2 bg-red-50 text-red-700 border border-red-200';
+          statusEl.textContent = 'Network error saving button settings.';
+          statusEl.classList.remove('hidden');
+        }
+      }
+      if (btn) { btn.disabled = false; btn.innerHTML = '<i class="fas fa-save mr-1"></i>Save Button'; }
+    };
+
+    window.resetDashShortletCta = function() {
+      var t1 = document.getElementById('dashShortletCtaText');
+      var u1 = document.getElementById('dashShortletCtaUrl');
+      var t2 = document.getElementById('dashShortletSecondaryText');
+      var u2 = document.getElementById('dashShortletSecondaryUrl');
+      if (t1) t1.value = 'Book Now';
+      if (u1) u1.value = '';
+      if (t2) t2.value = 'Check Dates & Rates';
+      if (u2) u2.value = '';
+      window.saveDashShortletCta();
+    };
+
+    renderDashShortlets();
   </script>`
   return adminLayout('Dashboard', content, 'dashboard')
 }
@@ -10679,7 +11903,7 @@ function adminPropertyFormPage(property: any, videos: any[] = [], showSavedBanne
               <i class="fas fa-film text-xl text-red-500"></i>
             </div>
             <p class="font-semibold text-slate-800 text-sm">Drag a video file here or click to choose</p>
-            <p class="text-xs text-slate-500">MP4, MOV, WebM &middot; max 900 KB direct upload (or paste YouTube/Vimeo URL below)</p>
+            <p class="text-xs text-slate-500">MP4, MOV, WebM &middot; max 10 MB direct upload (or paste YouTube/Vimeo URL below)</p>
             <button type="button" id="chooseVidsBtn" class="mt-1 px-4 py-1.5 rounded-lg text-xs font-semibold text-white bg-red-600 hover:bg-red-700">
               <i class="fas fa-upload mr-1.5"></i>Choose Video
             </button>
@@ -10921,10 +12145,28 @@ function adminPropertyFormPage(property: any, videos: any[] = [], showSavedBanne
       }, 2200);
     }
 
-    // ── CLIENT-SIDE ADAPTIVE CANVAS IMAGE COMPRESSION (<= 420 KB) ──
+    function isLikelyImageFile(file) {
+      if (!file) return false;
+      if (file.type && file.type.startsWith('image/')) return true;
+      var n = (file.name || '').toLowerCase();
+      return /\\.(jpe?g|png|webp|gif|avif|heic|heif|bmp)$/.test(n);
+    }
+    function isLikelyVideoFile(file) {
+      if (!file) return false;
+      if (file.type && file.type.startsWith('video/')) return true;
+      var n = (file.name || '').toLowerCase();
+      return /\\.(mp4|mov|webm|m4v|mkv|avi|ogg)$/.test(n);
+    }
+    async function parseJsonSafe(res) {
+      var txt = await res.text();
+      try { return JSON.parse(txt); }
+      catch(_) { return { success: false, error: res.ok ? 'Invalid response from server.' : ('Server returned HTTP ' + res.status) }; }
+    }
+
+    // ── CLIENT-SIDE ADAPTIVE CANVAS IMAGE COMPRESSION (<= 420 KB, JPEG fallback) ──
     function compressImageFile(file) {
       return new Promise(function(resolve) {
-        if (!file || !file.type || !file.type.startsWith('image/')) return resolve(file);
+        if (!isLikelyImageFile(file)) return resolve(file);
         if (file.type === 'image/gif' || file.type === 'image/svg+xml' || file.size < 280 * 1024) return resolve(file);
         var url = URL.createObjectURL(file);
         var img = new Image();
@@ -10933,28 +12175,36 @@ function adminPropertyFormPage(property: any, videos: any[] = [], showSavedBanne
           var w = img.naturalWidth || img.width;
           var h = img.naturalHeight || img.height;
           if (!w || !h) return resolve(file);
-          var outType = file.type === 'image/png' ? 'image/webp' : 'image/jpeg';
-          var ext = outType === 'image/webp' ? '.webp' : '.jpg';
+          var isPng = file.type === 'image/png' || /\\.png$/i.test(file.name || '');
           var baseName = (file.name || 'photo').replace(/\\.[^.]+$/, '');
-          var dims = [1600, 1280, 1024, 800];
-          var quals = [0.82, 0.72, 0.62, 0.50];
+          var dims = [1600, 1280, 1024, 800, 640];
+          var quals = [0.82, 0.72, 0.62, 0.50, 0.42];
           var bestBlob = null;
-          for (var i = 0; i < dims.length; i++) {
-            var scale = Math.min(1, dims[i] / Math.max(w, h));
-            var nw = Math.max(1, Math.round(w * scale));
-            var nh = Math.max(1, Math.round(h * scale));
-            var canvas = document.createElement('canvas');
-            canvas.width = nw; canvas.height = nh;
-            var ctx = canvas.getContext('2d');
-            if (!ctx) break;
-            ctx.drawImage(img, 0, 0, nw, nh);
-            var blob = await new Promise(function(r) { canvas.toBlob(r, outType, quals[i]); });
-            if (blob && (!bestBlob || blob.size < bestBlob.size)) bestBlob = blob;
-            if (blob && blob.size <= 420 * 1024) break;
+          var bestType = 'image/jpeg';
+          async function tryEncode(mime) {
+            for (var i = 0; i < dims.length; i++) {
+              var scale = Math.min(1, dims[i] / Math.max(w, h));
+              var nw = Math.max(1, Math.round(w * scale));
+              var nh = Math.max(1, Math.round(h * scale));
+              var canvas = document.createElement('canvas');
+              canvas.width = nw; canvas.height = nh;
+              var ctx = canvas.getContext('2d');
+              if (!ctx) break;
+              if (mime === 'image/jpeg') { ctx.fillStyle = '#ffffff'; ctx.fillRect(0, 0, nw, nh); }
+              ctx.drawImage(img, 0, 0, nw, nh);
+              var blob = await new Promise(function(r) { canvas.toBlob(r, mime, quals[i]); });
+              if (blob && (!bestBlob || blob.size < bestBlob.size)) { bestBlob = blob; bestType = mime; }
+              if (blob && blob.size <= 420 * 1024) break;
+            }
           }
-          if (!bestBlob || bestBlob.size >= file.size) return resolve(file);
+          if (isPng) await tryEncode('image/webp');
+          if (!bestBlob || bestBlob.size > 900 * 1024 || bestBlob.size >= file.size) {
+            await tryEncode('image/jpeg');
+          }
+          if (!bestBlob || (bestBlob.size >= file.size && file.size <= 1600 * 1024)) return resolve(file);
+          var ext = bestType === 'image/webp' ? '.webp' : '.jpg';
           try {
-            resolve(new File([bestBlob], baseName + ext, { type: outType }));
+            resolve(new File([bestBlob], baseName + ext, { type: bestType }));
           } catch(_) {
             resolve(file);
           }
@@ -11009,7 +12259,7 @@ function adminPropertyFormPage(property: any, videos: any[] = [], showSavedBanne
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ images: urls })
         });
-        var data = await res.json();
+        var data = await parseJsonSafe(res);
         if (data.success) {
           flashSavedBadge();
           if (toastText) showToast(toastText, 'ok');
@@ -11124,11 +12374,11 @@ function adminPropertyFormPage(property: any, videos: any[] = [], showSavedBanne
     };
 
     async function uploadImageFile(file, replaceIdx) {
-      if (!file || !file.type || !file.type.startsWith('image/')) {
+      if (!isLikelyImageFile(file)) {
         showToast('Please select a valid image file (JPG, PNG, WebP).', 'warn'); return;
       }
-      if (file.size > 10 * 1024 * 1024) {
-        showToast(file.name + ' exceeds 10 MB limit.', 'error'); return;
+      if (file.size > 15 * 1024 * 1024) {
+        showToast(file.name + ' exceeds 15 MB limit.', 'error'); return;
       }
       showStatus(imgStatus, imgFill, imgMsg, 15, 'Optimizing ' + file.name + '…');
       var readyFile = await compressImageFile(file);
@@ -11152,7 +12402,7 @@ function adminPropertyFormPage(property: any, videos: any[] = [], showSavedBanne
       }
       try {
         var res = await fetch('/api/upload-image', { method: 'POST', body: fd, credentials: 'same-origin' });
-        var data = await res.json();
+        var data = await parseJsonSafe(res);
         if (data.success && data.url) {
           allImages[idx] = { url: data.url };
           URL.revokeObjectURL(localUrl);
@@ -11197,7 +12447,7 @@ function adminPropertyFormPage(property: any, videos: any[] = [], showSavedBanne
       imgDropzone.addEventListener('dragleave', function()  { imgDropzone.classList.remove('drag-over'); });
       imgDropzone.addEventListener('drop', async function(e) {
         e.preventDefault(); imgDropzone.classList.remove('drag-over');
-        var files = Array.from(e.dataTransfer.files || []).filter(function(f) { return f.type.startsWith('image/'); });
+        var files = Array.from(e.dataTransfer.files || []).filter(isLikelyImageFile);
         for (var i = 0; i < files.length; i++) await uploadImageFile(files[i]);
       });
     }
@@ -11241,12 +12491,13 @@ function adminPropertyFormPage(property: any, videos: any[] = [], showSavedBanne
         var d = document.createElement('div');
         d.className = 'vid-card';
         d.id = 'vc-' + v.id;
-        var isYT  = v.url && (v.url.includes('youtube.com') || v.url.includes('youtu.be'));
-        var isVim = v.url && v.url.includes('vimeo.com');
-        var isDirect = v.url && (v.url.startsWith('data:video') || v.url.startsWith('/api/media/'));
+        var u = String(v.url || '');
+        var isYT  = u.includes('youtube.com') || u.includes('youtu.be');
+        var isVim = u.includes('vimeo.com');
+        var isDirect = u.startsWith('data:video') || u.startsWith('/api/media/') || /\\.(mp4|mov|webm|m4v|ogg)(\\?|$)/i.test(u);
         var thumb;
         if (isDirect) {
-          thumb = '<video src="' + v.url + '" preload="metadata" muted playsinline style="width:100%;height:100%;object-fit:cover;pointer-events:none;"></video>';
+          thumb = '<video src="' + u.replace(/"/g, '&quot;') + '" preload="metadata" muted playsinline style="width:100%;height:100%;object-fit:cover;pointer-events:none;"></video>';
         } else if (isYT) {
           thumb = '<div style="width:100%;height:100%;background:linear-gradient(135deg,#dc2626,#991b1b);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;"><i class="fab fa-youtube" style="font-size:2rem;color:#fff;"></i><span style="font-size:9px;color:rgba(255,255,255,0.85);font-weight:700;letter-spacing:.05em;">YOUTUBE</span></div>';
         } else if (isVim) {
@@ -11274,7 +12525,7 @@ function adminPropertyFormPage(property: any, videos: any[] = [], showSavedBanne
       }
       try {
         var res = await fetch('/api/videos/' + id + '/delete', { method: 'POST', credentials: 'same-origin' });
-        var data = await res.json();
+        var data = await parseJsonSafe(res);
         if (data.success) {
           videoList = videoList.filter(function(v) { return v.id !== id; });
           renderVidGrid();
@@ -11299,10 +12550,10 @@ function adminPropertyFormPage(property: any, videos: any[] = [], showSavedBanne
       fd.append('title', title || url.split('/').pop() || 'Property Video');
       try {
         var res = await fetch('/api/upload-video', { method: 'POST', body: fd, credentials: 'same-origin' });
-        var data = await res.json();
+        var data = await parseJsonSafe(res);
         showStatus(vidStatus, vidFill, vidMsg, 100, data.success ? 'Video added ✓' : ('Error: ' + (data.error || 'failed')));
         if (data.success) {
-          videoList.push({ id: data.video_id, title: title || 'Property Video', size: 0, url: url });
+          videoList.push({ id: data.video_id, title: title || 'Property Video', size: 0, url: data.url || url });
           if (!IS_EDIT && data.video_id) {
             pendingVidIds.push(data.video_id);
             document.getElementById('pendingVideoIds').value = pendingVidIds.join(',');
@@ -11322,8 +12573,8 @@ function adminPropertyFormPage(property: any, videos: any[] = [], showSavedBanne
     };
 
     async function uploadVideoFile(file) {
-      if (!file.type.startsWith('video/')) { showToast('Please choose a valid video file (MP4, MOV, WebM).', 'warn'); return; }
-      if (file.size > 900 * 1024) { showToast('Video exceeds 900 KB direct upload limit — paste a YouTube or Vimeo link below instead.', 'warn'); return; }
+      if (!isLikelyVideoFile(file)) { showToast('Please choose a valid video file (MP4, MOV, WebM).', 'warn'); return; }
+      if (file.size > 10 * 1024 * 1024) { showToast('Video exceeds 10 MB direct upload limit — paste a YouTube or Vimeo link below instead.', 'warn'); return; }
       showStatus(vidStatus, vidFill, vidMsg, 20, 'Uploading ' + file.name + '…');
       var fd = new FormData();
       fd.append('video', file);
@@ -11333,7 +12584,7 @@ function adminPropertyFormPage(property: any, videos: any[] = [], showSavedBanne
       try {
         showStatus(vidStatus, vidFill, vidMsg, 60, 'Uploading ' + file.name + '…');
         var res = await fetch('/api/upload-video', { method: 'POST', body: fd, credentials: 'same-origin' });
-        var data = await res.json();
+        var data = await parseJsonSafe(res);
         showStatus(vidStatus, vidFill, vidMsg, 100, data.success ? 'Uploaded & saved ✓' : ('Error: ' + (data.error || 'failed')));
         if (data.success) {
           videoList.push({ id: data.video_id, title: file.name.replace(/\\.[^.]+$/, '') || 'Video', size: file.size, url: data.url });
@@ -11364,7 +12615,7 @@ function adminPropertyFormPage(property: any, videos: any[] = [], showSavedBanne
       vidDropzone.addEventListener('dragleave', function()  { vidDropzone.classList.remove('drag-over'); });
       vidDropzone.addEventListener('drop', async function(e) {
         e.preventDefault(); vidDropzone.classList.remove('drag-over');
-        var files = Array.from(e.dataTransfer.files || []).filter(function(f) { return f.type.startsWith('video/'); });
+        var files = Array.from(e.dataTransfer.files || []).filter(isLikelyVideoFile);
         for (var i = 0; i < files.length; i++) await uploadVideoFile(files[i]);
       });
     }
@@ -11411,7 +12662,13 @@ function adminPropertyFormPage(property: any, videos: any[] = [], showSavedBanne
         return;
       }
       roomsList.forEach(function(rm) {
-        var cover = (rm.images && rm.images[0]) ? rm.images[0] : '';
+        var imgs = Array.isArray(rm.images) ? rm.images : [];
+        var cover = imgs[0] ? imgs[0] : '';
+        var stripHtml = imgs.length > 1
+          ? '<div class="flex gap-1.5 overflow-x-auto pb-1 mt-1">' + imgs.map(function(u, idx) {
+              return '<img src="' + String(u || '').replace(/"/g, '&quot;') + '" alt="Photo ' + (idx+1) + '" class="w-10 h-10 rounded object-cover flex-shrink-0 border ' + (idx===0 ? 'border-amber-500 ring-1 ring-amber-400' : 'border-slate-200') + '" />';
+            }).join('') + '</div>'
+          : '';
         var card = document.createElement('div');
         card.className = 'rounded-xl border border-slate-200 overflow-hidden bg-white flex flex-col';
         var priceFmt = rm.price_per_night ? ('₦' + Number(rm.price_per_night).toLocaleString('en-NG') + '/night') : 'Rate on request';
@@ -11420,7 +12677,7 @@ function adminPropertyFormPage(property: any, videos: any[] = [], showSavedBanne
             (cover ? '<img src="' + cover.replace(/"/g, '&quot;') + '" class="w-full h-full object-cover" />' : '<div class="w-full h-full flex items-center justify-center text-slate-300"><i class="fas fa-bed text-3xl"></i></div>') +
             '<span class="absolute top-2 left-2 text-[10px] font-bold px-2 py-0.5 rounded bg-slate-900/80 text-white"></span>' +
             '<span class="absolute top-2 right-2 text-[10px] font-bold px-2 py-0.5 rounded ' + (rm.is_available ? 'bg-emerald-600 text-white' : 'bg-slate-500 text-white') + '">' + (rm.is_available ? 'Available' : 'Unavailable') + '</span>' +
-            '<span class="absolute bottom-2 right-2 text-[10px] font-semibold px-2 py-0.5 rounded bg-black/65 text-white"><i class="fas fa-camera mr-1"></i>' + (rm.images ? rm.images.length : 0) + '</span>' +
+            '<span class="absolute bottom-2 right-2 text-[10px] font-semibold px-2 py-0.5 rounded bg-black/65 text-white"><i class="fas fa-camera mr-1"></i>' + imgs.length + '</span>' +
           '</div>' +
           '<div class="p-3.5 flex-1 flex flex-col justify-between gap-2">' +
             '<div>' +
@@ -11429,10 +12686,11 @@ function adminPropertyFormPage(property: any, videos: any[] = [], showSavedBanne
                 '<span class="text-xs font-bold text-amber-700 whitespace-nowrap">' + priceFmt + '</span>' +
               '</div>' +
               '<p class="text-xs text-slate-500 mt-1">' + rm.max_guests + ' Guests · ' + rm.bedrooms + ' Bed · ' + rm.bathrooms + ' Bath</p>' +
+              stripHtml +
             '</div>' +
             '<div class="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">' +
-              '<button type="button" onclick="openEditRoom(\'' + String(rm.id).replace(/'/g, '') + '\')" class="px-3 py-1 rounded-lg text-xs font-semibold bg-slate-100 text-slate-700 hover:bg-slate-200"><i class="fas fa-edit mr-1"></i>Edit &amp; Photos</button>' +
-              '<button type="button" onclick="deleteRoomRecord(\'' + String(rm.id).replace(/'/g, '') + '\', this)" class="px-3 py-1 rounded-lg text-xs font-semibold bg-red-50 text-red-600 hover:bg-red-100"><i class="fas fa-trash-alt mr-1"></i>Delete</button>' +
+              '<button type="button" onclick="openEditRoom(\\'' + String(rm.id).replace(/'/g, '') + '\\')" class="px-3 py-1 rounded-lg text-xs font-semibold bg-slate-100 text-slate-700 hover:bg-slate-200"><i class="fas fa-edit mr-1"></i>Edit &amp; Photos</button>' +
+              '<button type="button" onclick="deleteRoomRecord(\\'' + String(rm.id).replace(/'/g, '') + '\\', this)" class="px-3 py-1 rounded-lg text-xs font-semibold bg-red-50 text-red-600 hover:bg-red-100"><i class="fas fa-trash-alt mr-1"></i>Delete</button>' +
             '</div>' +
           '</div>';
         card.querySelector('.bg-slate-900\\/80').textContent = rm.room_type || 'Room';
@@ -11483,7 +12741,7 @@ function adminPropertyFormPage(property: any, videos: any[] = [], showSavedBanne
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ images: urls })
         });
-        var data = await res.json();
+        var data = await parseJsonSafe(res);
         if (data.success) {
           roomsList = roomsList.map(function(r) {
             return String(r.id) === String(editId) ? Object.assign({}, r, { images: urls }) : r;
@@ -11526,7 +12784,7 @@ function adminPropertyFormPage(property: any, videos: any[] = [], showSavedBanne
     };
 
     async function uploadRoomImageFile(file, replaceIdx) {
-      if (!file || !file.type || !file.type.startsWith('image/')) { showToast('Invalid image file.', 'warn'); return; }
+      if (!isLikelyImageFile(file)) { showToast('Invalid image file.', 'warn'); return; }
       var st = document.getElementById('roomImgStatus');
       var fl = document.getElementById('roomImgFill');
       var mg = document.getElementById('roomImgMsg');
@@ -11552,7 +12810,7 @@ function adminPropertyFormPage(property: any, videos: any[] = [], showSavedBanne
       }
       try {
         var res = await fetch('/api/upload-image', { method: 'POST', body: fd, credentials: 'same-origin' });
-        var data = await res.json();
+        var data = await parseJsonSafe(res);
         if (data.success && data.url) {
           activeRoomImages[idx] = { url: data.url };
           URL.revokeObjectURL(localUrl);
@@ -11654,7 +12912,7 @@ function adminPropertyFormPage(property: any, videos: any[] = [], showSavedBanne
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(payload)
         });
-        var data = await res.json();
+        var data = await parseJsonSafe(res);
         if (data.success && data.room) {
           var saved = normalizeRoom(data.room);
           if (isExistingDbRoom) {
@@ -11689,7 +12947,7 @@ function adminPropertyFormPage(property: any, videos: any[] = [], showSavedBanne
       }
       try {
         var res = await fetch('/api/rooms/' + roomId + '/delete', { method: 'POST', credentials: 'same-origin' });
-        var data = await res.json();
+        var data = await parseJsonSafe(res);
         if (data.success) {
           roomsList = roomsList.filter(function(r) { return String(r.id) !== String(roomId); });
           renderRoomsList();
@@ -11716,7 +12974,7 @@ function adminPropertyFormPage(property: any, videos: any[] = [], showSavedBanne
       roomDrop.addEventListener('dragleave', function() { roomDrop.classList.remove('drag-over'); });
       roomDrop.addEventListener('drop', async function(e) {
         e.preventDefault(); roomDrop.classList.remove('drag-over');
-        var files = Array.from(e.dataTransfer.files || []).filter(function(f) { return f.type.startsWith('image/'); });
+        var files = Array.from(e.dataTransfer.files || []).filter(isLikelyImageFile);
         for (var i = 0; i < files.length; i++) await uploadRoomImageFile(files[i]);
       });
     }
@@ -11839,6 +13097,12 @@ function adminPropertyFormPage(property: any, videos: any[] = [], showSavedBanne
     window.addEventListener('pageshow', resetSubmitBtn);
 
     window.beforeSubmit = function() {
+      var uploadingCount = allImages.filter(function(i) { return i && i.uploading; }).length + activeRoomImages.filter(function(i) { return i && i.uploading; }).length;
+      if (uploadingCount > 0) {
+        showToast('Please wait a moment — photo upload is still finishing.', 'warn');
+        resetSubmitBtn();
+        return false;
+      }
       syncImgRaw();
       document.getElementById('pendingVideoIds').value = pendingVidIds.join(',');
       var pendingRoomsEl = document.getElementById('pendingRoomsJson');
@@ -12539,40 +13803,61 @@ function adminAdsPage(ads: any[]): string {
 function adminMediaGalleryPage(media: any[]): string {
   const images = media.filter((m: any) => m.file_type === 'image')
   const videos = media.filter((m: any) => m.file_type === 'video')
+  const shortletMedia = media.filter((m: any) => m.is_shortlet)
 
   const renderCard = (m: any) => {
     const isVideo = m.file_type === 'video'
     const imgUrl = m.display_url || m.file_url || ('/api/media/' + m.id)
+    const isShortlet = !!m.is_shortlet
+    const linkedLabel = m.linked_label ? String(m.linked_label) : ''
+    const safeName = escHtml(m.file_name || 'media')
     const mediaEl = isVideo
-      ? `<div class="absolute inset-0 flex flex-col items-center justify-center bg-gray-900"><i class="fas fa-video text-2xl text-gray-400 mb-1"></i><span class="text-xs text-gray-400">${(m.mime_type||'video').replace('video/','').toUpperCase()}</span></div>`
-      : `<img src="${imgUrl}" alt="${m.file_name||'media'}" class="absolute inset-0 w-full h-full object-cover" loading="lazy" onerror="this.parentElement.parentElement.style.opacity='0.4'" />`
+      ? `<div class="absolute inset-0 flex flex-col items-center justify-center bg-gray-900"><i class="fas fa-video text-2xl text-gray-400 mb-1"></i><span class="text-xs text-gray-400">${escHtml((m.mime_type||'video').replace('video/','').toUpperCase())}</span></div>`
+      : `<img src="${escHtml(imgUrl)}" alt="${safeName}" class="media-card-img absolute inset-0 w-full h-full object-cover" loading="lazy" onerror="this.parentElement.parentElement.style.opacity='0.5'" />`
     return `
-    <div class="group relative bg-white rounded-xl overflow-hidden shadow-sm hover:shadow-md transition-all cursor-pointer media-card" onclick="copyMediaUrl('${m.id}')" data-url="${imgUrl}" data-id="${m.id}" data-type="${m.file_type||'image'}">
-      <div class="relative" style="padding-top:75%;">
+    <div class="group relative bg-white rounded-xl overflow-hidden border border-slate-200/80 shadow-sm hover:shadow-md transition-all media-card flex flex-col" data-url="${escHtml(imgUrl)}" data-id="${m.id}" data-type="${escHtml(m.file_type||'image')}" data-shortlet="${isShortlet ? '1' : '0'}" data-name="${safeName}">
+      <div class="relative cursor-pointer" style="padding-top:75%;" onclick="copyMediaUrl('${m.id}')">
         ${mediaEl}
-        <div class="absolute top-2 left-2"><span class="text-xs px-1.5 py-0.5 rounded font-bold ${isVideo ? 'bg-red-600 text-white' : 'bg-blue-600 text-white'}">${isVideo ? '▶' : '🖼'}</span></div>
-        <div class="absolute inset-0 bg-black/0 group-hover:bg-black/40 transition-all flex items-center justify-center">
+        <div class="absolute top-2 left-2 flex flex-wrap gap-1">
+          <span class="text-[10px] px-1.5 py-0.5 rounded font-bold ${isVideo ? 'bg-red-600 text-white' : 'bg-slate-900/80 text-white'}">${isVideo ? 'VIDEO' : 'IMG'}</span>
+          ${isShortlet ? `<span class="text-[10px] px-1.5 py-0.5 rounded font-bold bg-violet-600 text-white">Shortlet</span>` : ''}
+        </div>
+        <div class="absolute inset-0 bg-black/0 group-hover:bg-black/35 transition-all flex items-center justify-center">
           <div class="opacity-0 group-hover:opacity-100 transition-opacity text-center">
-            <i class="fas fa-copy text-white text-xl block mb-1"></i>
+            <i class="fas fa-copy text-white text-lg block mb-1"></i>
             <span class="text-white text-xs font-medium">Copy URL</span>
           </div>
         </div>
       </div>
-      <div class="p-2">
-        <p class="text-xs text-gray-600 truncate font-medium">${m.file_name||'media'}</p>
-        <p class="text-xs text-gray-400">${m.file_size ? (m.file_size/1024).toFixed(0)+' KB' : ''}</p>
+      <div class="p-2.5 flex-1 flex flex-col justify-between gap-2">
+        <div>
+          <p class="text-xs text-gray-800 truncate font-semibold media-card-name">${safeName}</p>
+          ${linkedLabel ? `<p class="text-[10px] text-violet-700 truncate font-medium mt-0.5">${escHtml(linkedLabel)}</p>` : ''}
+          <p class="text-[11px] text-gray-400 mt-0.5 media-card-size">${m.file_size ? (m.file_size/1024).toFixed(0)+' KB' : ''}</p>
+        </div>
+        <div class="flex items-center justify-between gap-1 pt-2 border-t border-slate-100">
+          ${!isVideo ? `
+          <button type="button" onclick="triggerReplaceMedia(${m.id})" class="px-2 py-1 rounded text-[11px] font-semibold bg-blue-50 text-blue-700 hover:bg-blue-100" title="Change / Replace image">
+            <i class="fas fa-sync-alt mr-1"></i>Change
+          </button>` : '<span></span>'}
+          <div class="flex items-center gap-1">
+            <button type="button" onclick="openRenameMediaModal(${m.id})" class="w-7 h-7 rounded bg-slate-100 text-slate-600 hover:bg-slate-200 flex items-center justify-center text-[11px]" title="Rename">
+              <i class="fas fa-pen"></i>
+            </button>
+            <button type="button" onclick="openDeleteMediaModal(${m.id})" class="w-7 h-7 rounded bg-red-50 text-red-600 hover:bg-red-100 flex items-center justify-center text-[11px]" title="Delete">
+              <i class="fas fa-trash-alt"></i>
+            </button>
+          </div>
+        </div>
       </div>
-      <button onclick="event.stopPropagation(); deleteMedia(${m.id}, this)" class="absolute top-2 right-2 w-6 h-6 bg-red-500 text-white rounded-full text-xs items-center justify-center hidden group-hover:flex hover:bg-red-600 transition-colors shadow" title="Delete">
-        <i class="fas fa-trash" style="font-size:9px;pointer-events:none;"></i>
-      </button>
     </div>`
   }
 
   const content = `
   <div class="mb-5 flex flex-wrap items-center justify-between gap-3">
     <div>
-      <h2 class="text-lg font-bold text-gray-800">Media Library</h2>
-      <p class="text-sm text-gray-500 mt-0.5">${media.length} files — ${images.length} images, ${videos.length} videos. Click any item to copy its URL.</p>
+      <h2 class="text-lg font-bold text-gray-800">Media Library &amp; Shortlets Images</h2>
+      <p class="text-sm text-gray-500 mt-0.5">${media.length} files — ${images.length} images, ${shortletMedia.length} shortlet photos, ${videos.length} videos. Upload, change, rename, copy URL, or delete.</p>
     </div>
     <div class="flex gap-2 flex-wrap">
       <label class="cursor-pointer btn-gold text-white px-4 py-2 rounded-lg text-sm font-medium flex items-center gap-2">
@@ -12586,21 +13871,25 @@ function adminMediaGalleryPage(media: any[]): string {
     </div>
   </div>
 
+  <!-- Hidden file input for replacing any existing media item -->
+  <input type="file" id="replaceMediaFileInput" accept="image/*" class="hidden" />
+
   <!-- Upload Progress -->
   <div id="galleryUploadProgress" class="hidden bg-blue-50 border border-blue-200 rounded-xl p-3 mb-4 text-sm text-blue-700 flex items-center gap-2">
     <i class="fas fa-spinner fa-spin"></i> <span id="galleryUploadMsg">Uploading...</span>
   </div>
 
-  <!-- Copy Notification -->
+  <!-- Toast Notification -->
   <div id="copyNotif" class="hidden fixed top-4 right-4 z-50 bg-emerald-500 text-white px-4 py-2 rounded-xl shadow-lg text-sm font-medium flex items-center gap-2">
     <i class="fas fa-check"></i> <span id="copyNotifMsg">URL copied to clipboard!</span>
   </div>
 
   <!-- Filter Tabs -->
-  <div class="flex gap-2 mb-4">
-    <button onclick="filterMedia('all')" class="px-3 py-1.5 rounded-lg text-xs font-semibold bg-gray-800 text-white" id="mfilter-all">All (${media.length})</button>
-    <button onclick="filterMedia('image')" class="px-3 py-1.5 rounded-lg text-xs font-semibold bg-white border text-gray-600 hover:bg-gray-50" id="mfilter-image">Images (${images.length})</button>
-    <button onclick="filterMedia('video')" class="px-3 py-1.5 rounded-lg text-xs font-semibold bg-white border text-gray-600 hover:bg-gray-50" id="mfilter-video">Videos (${videos.length})</button>
+  <div class="flex flex-wrap gap-2 mb-4">
+    <button type="button" onclick="filterMedia('all')" class="px-3 py-1.5 rounded-lg text-xs font-semibold bg-gray-800 text-white" id="mfilter-all">All (${media.length})</button>
+    <button type="button" onclick="filterMedia('image')" class="px-3 py-1.5 rounded-lg text-xs font-semibold bg-white border text-gray-600 hover:bg-gray-50" id="mfilter-image">Images (${images.length})</button>
+    <button type="button" onclick="filterMedia('shortlet')" class="px-3 py-1.5 rounded-lg text-xs font-semibold bg-white border text-gray-600 hover:bg-gray-50" id="mfilter-shortlet">Shortlets (${shortletMedia.length})</button>
+    <button type="button" onclick="filterMedia('video')" class="px-3 py-1.5 rounded-lg text-xs font-semibold bg-white border text-gray-600 hover:bg-gray-50" id="mfilter-video">Videos (${videos.length})</button>
   </div>
 
   <!-- Gallery Grid -->
@@ -12608,167 +13897,336 @@ function adminMediaGalleryPage(media: any[]): string {
     ${media.length > 0 ? media.map(renderCard).join('') : '<div class="col-span-full text-center py-16 text-gray-400"><i class="fas fa-photo-film text-5xl mb-3 block"></i><p>No media uploaded yet.</p></div>'}
   </div>
 
+  <!-- Rename Modal -->
+  <div id="renameMediaModal" class="hidden fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
+    <div class="bg-white rounded-2xl max-w-md w-full p-5 shadow-2xl space-y-4">
+      <div class="flex items-center justify-between">
+        <h3 class="font-bold text-slate-900 text-sm">Modify File Name</h3>
+        <button type="button" onclick="closeRenameMediaModal()" class="w-7 h-7 rounded-lg bg-slate-100 text-slate-600"><i class="fas fa-times text-xs"></i></button>
+      </div>
+      <div>
+        <label for="renameMediaInput" class="block text-xs font-semibold text-slate-600 mb-1">File Name</label>
+        <input id="renameMediaInput" type="text" class="w-full px-3 py-2 border border-slate-200 rounded-lg text-sm focus:outline-none focus:border-amber-500" />
+      </div>
+      <div class="flex justify-end gap-2">
+        <button type="button" onclick="closeRenameMediaModal()" class="px-3.5 py-2 rounded-lg text-xs font-semibold bg-slate-100 text-slate-700">Cancel</button>
+        <button type="button" onclick="submitRenameMedia()" class="px-4 py-2 rounded-lg text-xs font-semibold text-white" style="background:var(--navy);">Save Name</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Delete Confirm Modal -->
+  <div id="deleteMediaModal" class="hidden fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
+    <div class="bg-white rounded-2xl max-w-md w-full p-5 shadow-2xl space-y-4">
+      <h3 class="font-bold text-slate-900 text-sm">Delete Media File?</h3>
+      <p class="text-xs text-slate-600 leading-relaxed">This will delete the image from the database and automatically remove references to it from any linked shortlets or pages.</p>
+      <div class="flex justify-end gap-2">
+        <button type="button" onclick="closeDeleteMediaModal()" class="px-3.5 py-2 rounded-lg text-xs font-semibold bg-slate-100 text-slate-700">Cancel</button>
+        <button type="button" onclick="confirmDeleteMedia()" class="px-4 py-2 rounded-lg text-xs font-semibold bg-red-600 hover:bg-red-700 text-white">Delete Permanently</button>
+      </div>
+    </div>
+  </div>
+
   <script>
+    var activeReplaceMediaId = null;
+    var activeRenameMediaId = null;
+    var activeDeleteMediaId = null;
+
     function filterMedia(type) {
-      document.querySelectorAll('.media-card').forEach(el => {
-        el.style.display = (type === 'all' || el.dataset.type === type) ? '' : 'none';
+      document.querySelectorAll('.media-card').forEach(function(el) {
+        if (type === 'all') el.style.display = '';
+        else if (type === 'shortlet') el.style.display = (el.dataset.shortlet === '1') ? '' : 'none';
+        else el.style.display = (el.dataset.type === type) ? '' : 'none';
       });
-      ['all','image','video'].forEach(t => {
-        const btn = document.getElementById('mfilter-' + t);
+      ['all','image','shortlet','video'].forEach(function(t) {
+        var btn = document.getElementById('mfilter-' + t);
         if(btn) btn.className = 'px-3 py-1.5 rounded-lg text-xs font-semibold ' + (t===type ? 'bg-gray-800 text-white' : 'bg-white border text-gray-600 hover:bg-gray-50');
       });
     }
 
     async function copyMediaUrl(id) {
-      const card = document.querySelector('[data-id="'+id+'"]');
+      var card = document.querySelector('[data-id="'+id+'"]');
       if(!card) return;
-      const url = card.getAttribute('data-url');
+      var url = card.getAttribute('data-url');
       if(!url) return;
       try { await navigator.clipboard.writeText(url); } catch(e) {
-        const ta = document.createElement('textarea');
+        var ta = document.createElement('textarea');
         ta.value = url; ta.style.position='fixed'; ta.style.opacity='0';
         document.body.appendChild(ta); ta.select(); document.execCommand('copy'); document.body.removeChild(ta);
       }
-      const notif = document.getElementById('copyNotif');
-      if(notif) { notif.classList.remove('hidden'); setTimeout(()=>notif.classList.add('hidden'),2500); }
+      showMediaToast('URL copied to clipboard!', false);
     }
 
     function showMediaToast(msg, isError) {
-      const notif = document.getElementById('copyNotif');
-      const msgEl = document.getElementById('copyNotifMsg');
+      var notif = document.getElementById('copyNotif');
+      var msgEl = document.getElementById('copyNotifMsg');
       if (!notif || !msgEl) return;
       msgEl.textContent = msg;
       notif.className = 'fixed top-4 right-4 z-50 text-white px-4 py-2 rounded-xl shadow-lg text-sm font-medium flex items-center gap-2 ' + (isError ? 'bg-red-600' : 'bg-emerald-500');
       notif.classList.remove('hidden');
-      setTimeout(() => {
+      clearTimeout(notif._t);
+      notif._t = setTimeout(function() {
         notif.classList.add('hidden');
-        notif.className = 'hidden fixed top-4 right-4 z-50 bg-emerald-500 text-white px-4 py-2 rounded-xl shadow-lg text-sm font-medium flex items-center gap-2';
-        msgEl.textContent = 'URL copied to clipboard!';
       }, 3200);
     }
 
+    function isMediaLibImg(file) {
+      if (!file) return false;
+      if (file.type && file.type.startsWith('image/')) return true;
+      return /\\.(jpe?g|png|webp|gif|avif|heic|heif|bmp)$/i.test(file.name || '');
+    }
+    function isMediaLibVid(file) {
+      if (!file) return false;
+      if (file.type && file.type.startsWith('video/')) return true;
+      return /\\.(mp4|mov|webm|m4v|mkv|avi|ogg)$/i.test(file.name || '');
+    }
+    async function parseMediaJson(res) {
+      var txt = await res.text();
+      try { return JSON.parse(txt); }
+      catch(_) { return { success: false, error: res.ok ? 'Invalid server response.' : ('Server returned HTTP ' + res.status) }; }
+    }
+
     function compressMediaLibImg(file) {
-      return new Promise((resolve) => {
-        if (!file || !file.type || !file.type.startsWith('image/')) return resolve(file);
+      return new Promise(function(resolve) {
+        if (!isMediaLibImg(file)) return resolve(file);
         if (file.type === 'image/gif' || file.type === 'image/svg+xml' || file.size < 280 * 1024) return resolve(file);
-        const objUrl = URL.createObjectURL(file);
-        const img = new Image();
-        img.onload = async () => {
+        var objUrl = URL.createObjectURL(file);
+        var img = new Image();
+        img.onload = async function() {
           URL.revokeObjectURL(objUrl);
-          const w = img.naturalWidth || img.width;
-          const h = img.naturalHeight || img.height;
+          var w = img.naturalWidth || img.width;
+          var h = img.naturalHeight || img.height;
           if (!w || !h) return resolve(file);
-          const outType = file.type === 'image/png' ? 'image/webp' : 'image/jpeg';
-          const ext = outType === 'image/webp' ? '.webp' : '.jpg';
-          const base = (file.name || 'photo').replace(/\\.[^.]+$/, '');
-          const dims = [1600, 1280, 1024, 800];
-          const quals = [0.82, 0.72, 0.62, 0.50];
-          let bestBlob = null;
-          for (let i = 0; i < dims.length; i++) {
-            const scale = Math.min(1, dims[i] / Math.max(w, h));
-            const canvas = document.createElement('canvas');
-            canvas.width = Math.max(1, Math.round(w * scale));
-            canvas.height = Math.max(1, Math.round(h * scale));
-            const ctx = canvas.getContext('2d');
-            if (!ctx) break;
-            ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-            const blob = await new Promise(r => canvas.toBlob(r, outType, quals[i]));
-            if (blob && (!bestBlob || blob.size < bestBlob.size)) bestBlob = blob;
-            if (blob && blob.size <= 420 * 1024) break;
+          var isPng = file.type === 'image/png' || /\\.png$/i.test(file.name || '');
+          var base = (file.name || 'photo').replace(/\\.[^.]+$/, '');
+          var dims = [1600, 1280, 1024, 800];
+          var quals = [0.82, 0.72, 0.62, 0.50];
+          var bestBlob = null;
+          var bestType = 'image/jpeg';
+          async function tryEncode(mime) {
+            for (var i = 0; i < dims.length; i++) {
+              var scale = Math.min(1, dims[i] / Math.max(w, h));
+              var canvas = document.createElement('canvas');
+              canvas.width = Math.max(1, Math.round(w * scale));
+              canvas.height = Math.max(1, Math.round(h * scale));
+              var ctx = canvas.getContext('2d');
+              if (!ctx) break;
+              if (mime === 'image/jpeg') { ctx.fillStyle = '#ffffff'; ctx.fillRect(0, 0, canvas.width, canvas.height); }
+              ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+              var blob = await new Promise(function(r) { canvas.toBlob(r, mime, quals[i]); });
+              if (blob && (!bestBlob || blob.size < bestBlob.size)) { bestBlob = blob; bestType = mime; }
+              if (blob && blob.size <= 420 * 1024) break;
+            }
           }
-          if (!bestBlob || bestBlob.size >= file.size) return resolve(file);
-          try { resolve(new File([bestBlob], base + ext, { type: outType })); } catch(_) { resolve(file); }
+          if (isPng) await tryEncode('image/webp');
+          if (!bestBlob || bestBlob.size > 900 * 1024 || bestBlob.size >= file.size) {
+            await tryEncode('image/jpeg');
+          }
+          if (!bestBlob || (bestBlob.size >= file.size && file.size <= 1600 * 1024)) return resolve(file);
+          var ext = bestType === 'image/webp' ? '.webp' : '.jpg';
+          try { resolve(new File([bestBlob], base + ext, { type: bestType })); } catch(_) { resolve(file); }
         };
-        img.onerror = () => { URL.revokeObjectURL(objUrl); resolve(file); };
+        img.onerror = function() { URL.revokeObjectURL(objUrl); resolve(file); };
         img.src = objUrl;
       });
     }
 
+    window.triggerReplaceMedia = function(id) {
+      activeReplaceMediaId = id;
+      var inp = document.getElementById('replaceMediaFileInput');
+      if (inp) { inp.value = ''; inp.click(); }
+    };
+
+    document.getElementById('replaceMediaFileInput')?.addEventListener('change', async function() {
+      var raw = this.files && this.files[0];
+      if (!raw || !activeReplaceMediaId) return;
+      var id = activeReplaceMediaId;
+      activeReplaceMediaId = null;
+      var progressEl = document.getElementById('galleryUploadProgress');
+      var msgEl = document.getElementById('galleryUploadMsg');
+      if (progressEl) progressEl.classList.remove('hidden');
+      if (msgEl) msgEl.textContent = 'Optimizing & replacing image #' + id + '...';
+      var ready = await compressMediaLibImg(raw);
+      var fd = new FormData();
+      fd.append('image', ready);
+      try {
+        var res = await fetch('/api/media/' + id + '/replace', { method: 'POST', body: fd, credentials: 'same-origin' });
+        var data = await parseMediaJson(res);
+        if (data.success) {
+          var card = document.querySelector('[data-id="' + id + '"]');
+          if (card) {
+            var imgEl = card.querySelector('.media-card-img');
+            var nameEl = card.querySelector('.media-card-name');
+            var sizeEl = card.querySelector('.media-card-size');
+            if (imgEl) imgEl.src = data.cache_url || (data.url + '?v=' + Date.now());
+            if (nameEl) nameEl.textContent = data.file_name || ready.name;
+            if (sizeEl && data.file_size) sizeEl.textContent = Math.round(data.file_size / 1024) + ' KB';
+            card.setAttribute('data-name', data.file_name || ready.name);
+          }
+          showMediaToast('Image replaced and saved to database!', false);
+        } else {
+          showMediaToast('Replace failed: ' + (data.error || 'Unknown error'), true);
+        }
+      } catch (e) {
+        showMediaToast('Network error replacing image.', true);
+      }
+      if (progressEl) progressEl.classList.add('hidden');
+      this.value = '';
+    });
+
+    window.openRenameMediaModal = function(id) {
+      activeRenameMediaId = id;
+      var card = document.querySelector('[data-id="' + id + '"]');
+      var inp = document.getElementById('renameMediaInput');
+      if (inp && card) inp.value = card.getAttribute('data-name') || '';
+      document.getElementById('renameMediaModal')?.classList.remove('hidden');
+    };
+    window.closeRenameMediaModal = function() {
+      document.getElementById('renameMediaModal')?.classList.add('hidden');
+      activeRenameMediaId = null;
+    };
+    window.submitRenameMedia = async function() {
+      if (!activeRenameMediaId) return;
+      var id = activeRenameMediaId;
+      var val = (document.getElementById('renameMediaInput')?.value || '').trim();
+      if (!val) { showMediaToast('Please enter a file name.', true); return; }
+      try {
+        var res = await fetch('/api/media/' + id + '/update', {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ file_name: val })
+        });
+        var data = await parseMediaJson(res);
+        if (data.success) {
+          var card = document.querySelector('[data-id="' + id + '"]');
+          if (card) {
+            card.setAttribute('data-name', val);
+            var nEl = card.querySelector('.media-card-name');
+            if (nEl) nEl.textContent = val;
+          }
+          closeRenameMediaModal();
+          showMediaToast('Media details updated.', false);
+        } else {
+          showMediaToast(data.error || 'Could not rename media.', true);
+        }
+      } catch (e) {
+        showMediaToast('Network error updating name.', true);
+      }
+    };
+
+    window.openDeleteMediaModal = function(id) {
+      activeDeleteMediaId = id;
+      document.getElementById('deleteMediaModal')?.classList.remove('hidden');
+    };
+    window.closeDeleteMediaModal = function() {
+      document.getElementById('deleteMediaModal')?.classList.add('hidden');
+      activeDeleteMediaId = null;
+    };
+    window.confirmDeleteMedia = async function() {
+      if (!activeDeleteMediaId) return;
+      var id = activeDeleteMediaId;
+      closeDeleteMediaModal();
+      try {
+        var res = await fetch('/api/media/' + id + '/delete', { method: 'POST', credentials: 'same-origin' });
+        var data = await parseMediaJson(res);
+        if (data.success) {
+          var card = document.querySelector('[data-id="'+id+'"]');
+          if (card) card.remove();
+          showMediaToast('Media deleted from database.', false);
+        } else {
+          showMediaToast('Delete failed: ' + (data.error || 'Unknown error'), true);
+        }
+      } catch(e) {
+        showMediaToast('Network error deleting media.', true);
+      }
+    };
+
     async function uploadGalleryFiles(input, fileType) {
-      const files = Array.from(input.files || []);
+      var files = Array.from(input.files || []);
       if(!files.length) return;
-      const progressEl = document.getElementById('galleryUploadProgress');
-      const msgEl = document.getElementById('galleryUploadMsg');
+      var progressEl = document.getElementById('galleryUploadProgress');
+      var msgEl = document.getElementById('galleryUploadMsg');
       if(progressEl) progressEl.classList.remove('hidden');
-      let uploaded = 0;
-      for(const file of files) {
+      var uploaded = 0;
+      for(var i = 0; i < files.length; i++) {
+        var file = files[i];
         if(fileType === 'image') {
-          if(file.size > 10 * 1024 * 1024) {
-            showMediaToast(file.name + ' is too large. Max 10 MB per image.', true);
+          if(file.size > 15 * 1024 * 1024) {
+            showMediaToast(file.name + ' is too large. Max 15 MB per image.', true);
             continue;
           }
           if(msgEl) msgEl.textContent = 'Optimizing & uploading ' + (uploaded+1) + ' of ' + files.length + ': ' + file.name;
-          const ready = await compressMediaLibImg(file);
-          const fd = new FormData();
+          var ready = await compressMediaLibImg(file);
+          var fd = new FormData();
           fd.append('image', ready);
           try {
-            const res = await fetch('/api/upload-image', { method: 'POST', body: fd, credentials: 'same-origin' });
-            const data = await res.json();
+            var res = await fetch('/api/upload-image', { method: 'POST', body: fd, credentials: 'same-origin' });
+            var data = await parseMediaJson(res);
             if(data.success) { uploaded++; addMediaCard(data.media_id, ready.name, data.url, ready.size, 'image'); }
             else showMediaToast('Upload failed: ' + (data.error || 'unknown error'), true);
           } catch(e) { showMediaToast('Network error uploading ' + file.name, true); }
         } else {
-          if(file.size > 900 * 1024) {
-            showMediaToast(file.name + ' exceeds 900 KB direct upload limit.', true);
+          if(!isMediaLibVid(file)) {
+            showMediaToast(file.name + ' is not a supported video file.', true);
+            continue;
+          }
+          if(file.size > 10 * 1024 * 1024) {
+            showMediaToast(file.name + ' exceeds 10 MB direct upload limit.', true);
             continue;
           }
           if(msgEl) msgEl.textContent = 'Uploading ' + (uploaded+1) + ' of ' + files.length + ': ' + file.name;
-          const fd = new FormData();
-          fd.append('video', file);
-          fd.append('property_id', '');
-          fd.append('listing_id', '');
-          fd.append('title', file.name);
+          var vfd = new FormData();
+          vfd.append('video', file);
+          vfd.append('property_id', '');
+          vfd.append('listing_id', '');
+          vfd.append('title', file.name);
           try {
-            const res = await fetch('/api/upload-video', { method: 'POST', body: fd, credentials: 'same-origin' });
-            const data = await res.json();
-            if(data.success) { uploaded++; addMediaCard(data.video_id||Date.now(), file.name, data.url, file.size, 'video'); }
-            else showMediaToast('Upload failed: ' + (data.error || 'unknown error'), true);
+            var vres = await fetch('/api/upload-video', { method: 'POST', body: vfd, credentials: 'same-origin' });
+            var vdata = await parseMediaJson(vres);
+            if(vdata.success) { uploaded++; addMediaCard(vdata.media_id||vdata.video_id||Date.now(), file.name, vdata.url, file.size, 'video'); }
+            else showMediaToast('Upload failed: ' + (vdata.error || 'unknown error'), true);
           } catch(e) { showMediaToast('Network error uploading ' + file.name, true); }
         }
       }
       if(progressEl) progressEl.classList.add('hidden');
       input.value = '';
       if(uploaded > 0) {
-        showMediaToast(uploaded + ' file(s) uploaded!', false);
+        showMediaToast(uploaded + ' file(s) uploaded to database!', false);
       }
     }
 
     function addMediaCard(id, name, url, size, type) {
-      const grid = document.getElementById('galleryGrid');
+      var grid = document.getElementById('galleryGrid');
       if(!grid) return;
-      const empty = grid.querySelector('.col-span-full');
+      var empty = grid.querySelector('.col-span-full');
       if(empty) empty.remove();
-      const isVideo = type === 'video';
-      const mediaEl = isVideo
+      var isVideo = type === 'video';
+      var safeName = String(name || 'media').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/"/g,'&quot;');
+      var mediaEl = isVideo
         ? '<div class="absolute inset-0 flex flex-col items-center justify-center bg-gray-900"><i class="fas fa-video text-2xl text-gray-400 mb-1"></i></div>'
-        : '<img src="' + url + '" alt="' + name + '" class="absolute inset-0 w-full h-full object-cover" loading="lazy" />';
-      const div = document.createElement('div');
-      div.className = 'group relative bg-white rounded-xl overflow-hidden shadow-sm hover:shadow-md transition-all cursor-pointer media-card';
-      div.setAttribute('onclick', "copyMediaUrl('" + id + "')");
+        : '<img src="' + url + '" alt="' + safeName + '" class="media-card-img absolute inset-0 w-full h-full object-cover" loading="lazy" />';
+      var div = document.createElement('div');
+      div.className = 'group relative bg-white rounded-xl overflow-hidden border border-slate-200/80 shadow-sm hover:shadow-md transition-all media-card flex flex-col';
       div.setAttribute('data-url', url);
       div.setAttribute('data-id', id);
       div.setAttribute('data-type', type);
-      div.innerHTML = '<div class="relative" style="padding-top:75%;">' + mediaEl
-        + '<div class="absolute top-2 left-2"><span class="text-xs px-1.5 py-0.5 rounded font-bold ' + (isVideo ? 'bg-red-600 text-white' : 'bg-blue-600 text-white') + '">' + (isVideo ? '▶' : '🖼') + '</span></div>'
-        + '<div class="absolute inset-0 bg-black/0 group-hover:bg-black/40 transition-all flex items-center justify-center">'
-        + '<div class="opacity-0 group-hover:opacity-100 transition-opacity text-center"><i class="fas fa-copy text-white text-xl block mb-1"></i><span class="text-white text-xs font-medium">Copy URL</span></div></div></div>'
-        + '<div class="p-2"><p class="text-xs text-gray-600 truncate font-medium">' + name + '</p>'
-        + '<p class="text-xs text-gray-400">' + (size ? (size/1024).toFixed(0) + ' KB' : '') + '</p></div>'
-        + '<button onclick="event.stopPropagation(); deleteMedia(' + id + ', this)" class="absolute top-2 right-2 w-6 h-6 bg-red-500 text-white rounded-full text-xs items-center justify-center hidden group-hover:flex hover:bg-red-600 transition-colors shadow" title="Delete">'
-        + '<i class="fas fa-trash" style="font-size:9px;pointer-events:none;"></i></button>';
+      div.setAttribute('data-shortlet', '0');
+      div.setAttribute('data-name', name || 'media');
+      div.innerHTML = '<div class="relative cursor-pointer" style="padding-top:75%;" onclick="copyMediaUrl(\\'' + String(id).replace(/'/g, '') + '\\')">' + mediaEl
+        + '<div class="absolute top-2 left-2"><span class="text-[10px] px-1.5 py-0.5 rounded font-bold ' + (isVideo ? 'bg-red-600 text-white' : 'bg-slate-900/80 text-white') + '">' + (isVideo ? 'VIDEO' : 'IMG') + '</span></div>'
+        + '<div class="absolute inset-0 bg-black/0 group-hover:bg-black/35 transition-all flex items-center justify-center">'
+        + '<div class="opacity-0 group-hover:opacity-100 transition-opacity text-center"><i class="fas fa-copy text-white text-lg block mb-1"></i><span class="text-white text-xs font-medium">Copy URL</span></div></div></div>'
+        + '<div class="p-2.5 flex-1 flex flex-col justify-between gap-2"><div>'
+        + '<p class="text-xs text-gray-800 truncate font-semibold media-card-name">' + safeName + '</p>'
+        + '<p class="text-[11px] text-gray-400 mt-0.5 media-card-size">' + (size ? Math.round(size/1024) + ' KB' : '') + '</p></div>'
+        + '<div class="flex items-center justify-between gap-1 pt-2 border-t border-slate-100">'
+        + (!isVideo ? '<button type="button" onclick="triggerReplaceMedia(' + id + ')" class="px-2 py-1 rounded text-[11px] font-semibold bg-blue-50 text-blue-700 hover:bg-blue-100"><i class="fas fa-sync-alt mr-1"></i>Change</button>' : '<span></span>')
+        + '<div class="flex items-center gap-1">'
+        + '<button type="button" onclick="openRenameMediaModal(' + id + ')" class="w-7 h-7 rounded bg-slate-100 text-slate-600 hover:bg-slate-200 flex items-center justify-center text-[11px]"><i class="fas fa-pen"></i></button>'
+        + '<button type="button" onclick="openDeleteMediaModal(' + id + ')" class="w-7 h-7 rounded bg-red-50 text-red-600 hover:bg-red-100 flex items-center justify-center text-[11px]"><i class="fas fa-trash-alt"></i></button>'
+        + '</div></div></div>';
       grid.prepend(div);
-    }
-
-    async function deleteMedia(id, btn) {
-      if(!confirm('Delete this media file?')) return;
-      try {
-        const res = await fetch('/api/media/' + id + '/delete', { method: 'POST', credentials: 'same-origin' });
-        const data = await res.json();
-        if(data.success) {
-          const card = document.querySelector('[data-id="'+id+'"]');
-          if(card) card.remove();
-        }
-      } catch(e) {}
     }
   </script>`
   return adminLayout('Media Library', content, 'media-gallery')
@@ -13036,7 +14494,7 @@ function adminGalleryPage(items: any[]): string {
 
     function previewYoutube(input) {
       const val = input.value.trim();
-      const match = val.match(/(?:youtube\.com\/(?:watch\?v=|embed\/)|youtu\.be\/)([a-zA-Z0-9_-]{11})/);
+      const match = val.match(/(?:youtube\\.com\\/(?:watch\\?v=|embed\\/|shorts\\/|live\\/)|youtu\\.be\\/)([a-zA-Z0-9_-]{11})/);
       const wrap = document.getElementById('ytPreviewWrap');
       const frame = document.getElementById('ytPreview');
       if(match && wrap && frame) { frame.src = 'https://www.youtube.com/embed/' + match[1]; wrap.classList.remove('hidden'); }
@@ -13055,7 +14513,8 @@ function adminGalleryPage(items: any[]): string {
 
     function compressGallImg(file) {
       return new Promise((resolve) => {
-        if (!file || !file.type || !file.type.startsWith('image/')) return resolve(file);
+        const isImg = file && ((file.type && file.type.startsWith('image/')) || /\\.(jpe?g|png|webp|gif|avif|heic|heif|bmp)$/i.test(file.name || ''));
+        if (!isImg) return resolve(file);
         if (file.type === 'image/gif' || file.type === 'image/svg+xml' || file.size < 280 * 1024) return resolve(file);
         const objUrl = URL.createObjectURL(file);
         const img = new Image();
@@ -13064,26 +14523,34 @@ function adminGalleryPage(items: any[]): string {
           const w = img.naturalWidth || img.width;
           const h = img.naturalHeight || img.height;
           if (!w || !h) return resolve(file);
-          const outType = file.type === 'image/png' ? 'image/webp' : 'image/jpeg';
-          const ext = outType === 'image/webp' ? '.webp' : '.jpg';
+          const isPng = file.type === 'image/png' || /\\.png$/i.test(file.name || '');
           const base = (file.name || 'photo').replace(/\\.[^.]+$/, '');
           const dims = [1600, 1280, 1024, 800];
           const quals = [0.82, 0.72, 0.62, 0.50];
           let bestBlob = null;
-          for (let i = 0; i < dims.length; i++) {
-            const scale = Math.min(1, dims[i] / Math.max(w, h));
-            const canvas = document.createElement('canvas');
-            canvas.width = Math.max(1, Math.round(w * scale));
-            canvas.height = Math.max(1, Math.round(h * scale));
-            const ctx = canvas.getContext('2d');
-            if (!ctx) break;
-            ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-            const blob = await new Promise(r => canvas.toBlob(r, outType, quals[i]));
-            if (blob && (!bestBlob || blob.size < bestBlob.size)) bestBlob = blob;
-            if (blob && blob.size <= 420 * 1024) break;
+          let bestType = 'image/jpeg';
+          async function tryEncode(mime) {
+            for (let i = 0; i < dims.length; i++) {
+              const scale = Math.min(1, dims[i] / Math.max(w, h));
+              const canvas = document.createElement('canvas');
+              canvas.width = Math.max(1, Math.round(w * scale));
+              canvas.height = Math.max(1, Math.round(h * scale));
+              const ctx = canvas.getContext('2d');
+              if (!ctx) break;
+              if (mime === 'image/jpeg') { ctx.fillStyle = '#ffffff'; ctx.fillRect(0, 0, canvas.width, canvas.height); }
+              ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+              const blob = await new Promise(r => canvas.toBlob(r, mime, quals[i]));
+              if (blob && (!bestBlob || blob.size < bestBlob.size)) { bestBlob = blob; bestType = mime; }
+              if (blob && blob.size <= 420 * 1024) break;
+            }
           }
-          if (!bestBlob || bestBlob.size >= file.size) return resolve(file);
-          try { resolve(new File([bestBlob], base + ext, { type: outType })); } catch(_) { resolve(file); }
+          if (isPng) await tryEncode('image/webp');
+          if (!bestBlob || bestBlob.size > 900 * 1024 || bestBlob.size >= file.size) {
+            await tryEncode('image/jpeg');
+          }
+          if (!bestBlob || (bestBlob.size >= file.size && file.size <= 1600 * 1024)) return resolve(file);
+          const ext = bestType === 'image/webp' ? '.webp' : '.jpg';
+          try { resolve(new File([bestBlob], base + ext, { type: bestType })); } catch(_) { resolve(file); }
         };
         img.onerror = () => { URL.revokeObjectURL(objUrl); resolve(file); };
         img.src = objUrl;
@@ -13124,8 +14591,8 @@ function adminGalleryPage(items: any[]): string {
         } else if(vidUrl) {
           fd.append('file_url', vidUrl);
         } else if(fileInput.files[0]) {
-          if(fileInput.files[0].size > 900 * 1024) {
-            showNotif('Direct video upload max is 900 KB. Paste a YouTube or video URL instead.', true);
+          if(fileInput.files[0].size > 10 * 1024 * 1024) {
+            showNotif('Direct video upload max is 10 MB. Paste a YouTube or video URL instead.', true);
             if(progressEl) progressEl.classList.add('hidden');
             return;
           }
@@ -13197,11 +14664,12 @@ function adminGalleryPage(items: any[]): string {
       const fileInput = document.getElementById('editMediaFile');
       if(fileInput.files[0]) {
         const file = fileInput.files[0];
-        if(file.type.startsWith('image/')) {
+        const isImg = (file.type && file.type.startsWith('image/')) || /\\.(jpe?g|png|webp|gif|avif|heic|heif|bmp)$/i.test(file.name || '');
+        if(isImg) {
           const ready = await compressGallImg(file);
           fd.append('image_file', ready);
         } else {
-          if(file.size > 900 * 1024) { showNotif('Direct video upload max is 900 KB.', true); return; }
+          if(file.size > 10 * 1024 * 1024) { showNotif('Direct video upload max is 10 MB.', true); return; }
           fd.append('video_file', file);
         }
       }
@@ -13271,30 +14739,37 @@ function adminGalleryPage(items: any[]): string {
 function adminSettingsPage(settings: Record<string, string>): string {
   const content = `
   <div class="max-w-3xl">
+    <div id="settingsSavedBanner" class="hidden mb-4 px-4 py-3 bg-emerald-50 border border-emerald-200 rounded-xl text-emerald-700 text-sm font-medium flex items-center gap-2">
+      <i class="fas fa-check-circle text-emerald-500"></i> Settings saved successfully!
+    </div>
     <form method="POST" action="/admin/settings/save" enctype="multipart/form-data" class="space-y-5">
       <!-- Hero Settings -->
       <div class="bg-white rounded-xl shadow-sm p-5 space-y-4">
         <h2 class="font-bold text-gray-800">Hero Section</h2>
-        <div><label class="block text-sm font-medium text-gray-700 mb-1">Hero Title</label><input type="text" name="hero_title" value="${settings.hero_title||'Find Your Premium Property in Abuja'}" class="w-full px-3 py-2 border rounded-lg text-sm focus:outline-none" style="border-color:#e2e8f0;" /></div>
-        <div><label class="block text-sm font-medium text-gray-700 mb-1">Hero Subtitle</label><textarea name="hero_subtitle" rows="2" class="w-full px-3 py-2 border rounded-lg text-sm focus:outline-none" style="border-color:#e2e8f0;">${settings.hero_subtitle||''}</textarea></div>
+        <div><label class="block text-sm font-medium text-gray-700 mb-1">Hero Title</label><input type="text" name="hero_title" value="${escHtml(settings.hero_title||'Find Your Premium Property in Abuja')}" class="w-full px-3 py-2 border rounded-lg text-sm focus:outline-none" style="border-color:#e2e8f0;" /></div>
+        <div><label class="block text-sm font-medium text-gray-700 mb-1">Hero Subtitle</label><textarea name="hero_subtitle" rows="2" class="w-full px-3 py-2 border rounded-lg text-sm focus:outline-none" style="border-color:#e2e8f0;">${escHtml(settings.hero_subtitle||'')}</textarea></div>
         <div>
           <label class="block text-sm font-medium text-gray-700 mb-1">Hero Background Image</label>
-          <p class="text-xs text-gray-500 mb-2">Upload a new image, or paste a URL below. Changes preview instantly.</p>
+          <p class="text-xs text-gray-500 mb-2">Upload directly to database, choose from Media Library, or paste a URL.</p>
           <div id="heroBgPreview" class="mb-2 rounded-xl overflow-hidden transition-all" style="${settings.hero_bg_image ? 'height:120px;' : 'height:0;'}">
-            <img id="heroBgImg" src="${settings.hero_bg_image || ''}" class="w-full h-full object-cover" alt="Hero background" onerror="this.src=''" />
+            <img id="heroBgImg" src="${escHtml(settings.hero_bg_image || '')}" class="w-full h-full object-cover" alt="Hero background" onerror="this.src=''" />
           </div>
-          <div class="flex gap-3">
+          <div id="heroBgUploadStatus" class="hidden mb-2 text-xs font-medium"></div>
+          <div class="flex flex-wrap gap-2">
             <label class="flex-1 flex items-center gap-2 cursor-pointer border rounded-lg px-3 py-2 text-sm text-gray-600 hover:border-emerald-400 transition-colors" style="border-color:#e2e8f0;">
               <i class="fas fa-upload text-gray-400"></i>
               <span id="heroFileLabel">Upload image file</span>
-              <input type="file" name="hero_bg_image_file" id="heroFileInput" accept="image/*" class="hidden" onchange="previewHeroFile(this)" />
+              <input type="file" name="hero_bg_image_file" id="heroFileInput" accept="image/*" class="hidden" onchange="uploadHeroBgInstant(this)" />
             </label>
+            <button type="button" onclick="openSettingsMediaPicker('hero_bg_image')" class="px-3 py-2 text-xs font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg transition-colors">
+              <i class="fas fa-photo-film mr-1"></i>Library
+            </button>
             <button type="button" onclick="clearHeroBg()" class="px-3 py-2 text-xs text-red-500 border rounded-lg hover:bg-red-50 transition-colors" style="border-color:#e2e8f0;" title="Clear">
               <i class="fas fa-trash-alt"></i>
             </button>
           </div>
           <label for="heroBgUrl" class="block text-xs font-medium text-gray-600 mt-2 mb-1">Or Paste Image URL</label>
-          <input type="text" name="hero_bg_image" id="heroBgUrl" value="${settings.hero_bg_image?.startsWith('data:') ? '' : (settings.hero_bg_image||'')}" class="w-full px-3 py-2 border rounded-lg text-sm focus:outline-none font-mono" style="border-color:#e2e8f0;" oninput="previewHeroUrl(this.value)" />
+          <input type="text" name="hero_bg_image" id="heroBgUrl" value="${settings.hero_bg_image?.startsWith('data:') ? '' : escHtml(settings.hero_bg_image||'')}" class="w-full px-3 py-2 border rounded-lg text-sm focus:outline-none font-mono" style="border-color:#e2e8f0;" oninput="previewHeroUrl(this.value)" />
           <script>
             function compressSettingImg(file) {
               return new Promise((resolve) => {
@@ -13332,23 +14807,30 @@ function adminSettingsPage(settings: Record<string, string>): string {
                 img.src = objUrl;
               });
             }
-            async function previewHeroFile(input) {
+            async function uploadHeroBgInstant(input) {
               const rawFile = input.files[0]; if(!rawFile) return;
+              const statusEl = document.getElementById('heroBgUploadStatus');
+              if (statusEl) { statusEl.className = 'mb-2 text-xs font-medium text-blue-600'; statusEl.textContent = 'Optimizing & uploading...'; statusEl.classList.remove('hidden'); }
               const ready = await compressSettingImg(rawFile);
+              const fd = new FormData();
+              fd.append('image', ready);
+              fd.append('setting_key', 'hero_bg_image');
               try {
-                const dt = new DataTransfer();
-                dt.items.add(ready);
-                input.files = dt.files;
-              } catch(_) {}
-              const reader = new FileReader();
-              reader.onload = e => {
-                document.getElementById('heroBgImg').src = e.target.result;
-                const p = document.getElementById('heroBgPreview');
-                p.style.height='120px';
-                document.getElementById('heroFileLabel').textContent = ready.name;
-                document.getElementById('heroBgUrl').value = '';
-              };
-              reader.readAsDataURL(ready);
+                const res = await fetch('/api/upload-service-image', { method:'POST', body:fd, credentials:'same-origin' });
+                const data = await res.json();
+                if (data.success && data.url) {
+                  document.getElementById('heroBgImg').src = data.url;
+                  document.getElementById('heroBgPreview').style.height='120px';
+                  document.getElementById('heroFileLabel').textContent = ready.name;
+                  document.getElementById('heroBgUrl').value = data.url;
+                  if (statusEl) { statusEl.className = 'mb-2 text-xs font-medium text-emerald-600'; statusEl.textContent = '✓ Uploaded & saved directly to database!'; }
+                } else {
+                  if (statusEl) { statusEl.className = 'mb-2 text-xs font-medium text-red-600'; statusEl.textContent = data.error || 'Upload failed'; }
+                }
+              } catch(_) {
+                if (statusEl) { statusEl.className = 'mb-2 text-xs font-medium text-red-600'; statusEl.textContent = 'Network error uploading hero image.'; }
+              }
+              input.value = '';
             }
             function previewHeroUrl(url) {
               if(url.length > 10) {
@@ -13363,6 +14845,10 @@ function adminSettingsPage(settings: Record<string, string>): string {
               document.getElementById('heroFileInput').value = '';
               document.getElementById('heroFileLabel').textContent = 'Upload image file';
             }
+            if (window.location.search.includes('saved=1')) {
+              const b = document.getElementById('settingsSavedBanner');
+              if (b) b.classList.remove('hidden');
+            }
           </script>
         </div>
         <div><label class="block text-sm font-medium text-gray-700 mb-1">Hero Overlay Opacity (0 = none, 1 = full black)</label><input type="number" name="hero_bg_overlay" value="${settings.hero_bg_overlay||'0.55'}" min="0" max="1" step="0.05" class="w-full px-3 py-2 border rounded-lg text-sm focus:outline-none" style="border-color:#e2e8f0;" /></div>
@@ -13371,52 +14857,113 @@ function adminSettingsPage(settings: Record<string, string>): string {
       <!-- What We Do Section -->
       <div class="bg-white rounded-xl shadow-sm p-5 space-y-4">
         <h2 class="font-bold text-gray-800">Homepage — "What We Do" Section</h2>
-        <div><label class="block text-sm font-medium text-gray-700 mb-1">Section Heading</label><input type="text" name="whatwedo_title" value="${settings.whatwedo_title||'Integrated Solutions. Endless Possibilities.'}" class="w-full px-3 py-2 border rounded-lg text-sm focus:outline-none" style="border-color:#e2e8f0;" /></div>
-        <div><label class="block text-sm font-medium text-gray-700 mb-1">Section Description</label><textarea name="whatwedo_body" rows="3" class="w-full px-3 py-2 border rounded-lg text-sm focus:outline-none" style="border-color:#e2e8f0;">${settings.whatwedo_body||''}</textarea></div>
+        <div><label class="block text-sm font-medium text-gray-700 mb-1">Section Heading</label><input type="text" name="whatwedo_title" value="${escHtml(settings.whatwedo_title||'Integrated Solutions. Endless Possibilities.')}" class="w-full px-3 py-2 border rounded-lg text-sm focus:outline-none" style="border-color:#e2e8f0;" /></div>
+        <div><label class="block text-sm font-medium text-gray-700 mb-1">Section Description</label><textarea name="whatwedo_body" rows="3" class="w-full px-3 py-2 border rounded-lg text-sm focus:outline-none" style="border-color:#e2e8f0;">${escHtml(settings.whatwedo_body||'')}</textarea></div>
       </div>
 
       <!-- Property Management Section -->
       <div class="bg-white rounded-xl shadow-sm p-5 space-y-4">
         <h2 class="font-bold text-gray-800">Homepage — Property Management Section</h2>
-        <div><label class="block text-sm font-medium text-gray-700 mb-1">Section Heading</label><input type="text" name="manage_section_title" value="${settings.manage_section_title||'Let Us Manage Your Property'}" class="w-full px-3 py-2 border rounded-lg text-sm focus:outline-none" style="border-color:#e2e8f0;" /></div>
-        <div><label class="block text-sm font-medium text-gray-700 mb-1">Section Body Text</label><textarea name="manage_section_body" rows="4" class="w-full px-3 py-2 border rounded-lg text-sm focus:outline-none" style="border-color:#e2e8f0;">${settings.manage_section_body||''}</textarea></div>
+        <div><label class="block text-sm font-medium text-gray-700 mb-1">Section Heading</label><input type="text" name="manage_section_title" value="${escHtml(settings.manage_section_title||'Let Us Manage Your Property')}" class="w-full px-3 py-2 border rounded-lg text-sm focus:outline-none" style="border-color:#e2e8f0;" /></div>
+        <div><label class="block text-sm font-medium text-gray-700 mb-1">Section Body Text</label><textarea name="manage_section_body" rows="4" class="w-full px-3 py-2 border rounded-lg text-sm focus:outline-none" style="border-color:#e2e8f0;">${escHtml(settings.manage_section_body||'')}</textarea></div>
       </div>
 
       <!-- Section Images -->
       <div class="bg-white rounded-xl shadow-sm p-5 space-y-5">
         <h2 class="font-bold text-gray-800">Page Images — All Sections (Admin Changeable)</h2>
-        <p class="text-xs text-gray-500 -mt-1">Upload images for homepage cards, the About section, and Technology page. Images are saved <strong>immediately</strong> when you upload — no need to click Save Settings. Recommended: JPG/PNG, min 800×500px.</p>
+        <p class="text-xs text-gray-500 -mt-1">Upload images for homepage cards, Hospitality page, About section, and Technology page hero. Images save <strong>immediately</strong> to the database when uploaded or picked from Library.</p>
         <div id="sectionImgSaveStatus" class="hidden text-sm font-medium rounded-lg px-3 py-2"></div>
         ${[
           {key:'service_img_solutions', label:'Card 3 — Pure Crest Technology (Homepage)'},
           {key:'service_img_virtual_support', label:'Card 4 — Hospitality Virtual Support (Homepage)'},
           {key:'about_section_image', label:'About Section Image'},
           {key:'technology_hero_image', label:'Technology Page — Hero Background'},
+          {key:'hospitality_hero_image', label:'Hospitality Page — Hero Background'},
         ].map(({key, label}) => `
         <div class="border rounded-xl p-4" style="border-color:#e8e8e8;">
           <label class="block text-sm font-semibold text-gray-700 mb-2">${label}</label>
           <div id="${key}Preview" class="mb-3 rounded-lg overflow-hidden bg-gray-100 flex items-center justify-center" style="${settings[key] ? 'height:140px;' : 'height:80px;'}">
             ${settings[key]
-              ? `<img id="${key}Img" src="${settings[key]}" style="width:100%;height:100%;object-fit:cover;display:block;" alt="${label}" onerror="this.style.display='none'" />`
+              ? `<img id="${key}Img" src="${escHtml(settings[key])}" style="width:100%;height:100%;object-fit:cover;display:block;" alt="${label}" onerror="this.style.display='none'" />`
               : `<span id="${key}Img" style="font-size:12px;color:#9ca3af;">No image set</span>`
             }
           </div>
-          <div class="flex gap-2 items-center">
+          <div class="flex flex-wrap gap-2 items-center">
             <label class="flex-1 flex items-center gap-2 cursor-pointer border-2 border-dashed rounded-lg px-3 py-2.5 text-sm font-medium text-gray-600 hover:border-yellow-400 hover:bg-yellow-50 transition-colors" style="border-color:#d1d5db;" id="${key}DropZone">
               <i class="fas fa-cloud-upload-alt" style="color:#C9A84C;"></i>
               <span id="${key}FileLabel">Click to upload image</span>
               <input type="file" name="${key}_file" id="${key}FileInput" accept="image/*" class="hidden" onchange="uploadServiceImg(this,'${key}')" />
             </label>
+            <button type="button" onclick="openSettingsMediaPicker('${key}')" class="px-3 py-2.5 text-xs font-semibold bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg transition-colors flex-shrink-0">
+              <i class="fas fa-photo-film mr-1"></i>Library
+            </button>
             <button type="button" onclick="clearServiceImg('${key}')" class="px-3 py-2.5 text-xs text-red-500 border rounded-lg hover:bg-red-50 transition-colors flex-shrink-0" style="border-color:#e2e8f0;" title="Clear image">
               <i class="fas fa-trash-alt"></i>
             </button>
           </div>
           <div id="${key}UploadStatus" class="mt-1 text-xs font-medium hidden"></div>
           <label for="${key}Url" class="block text-xs font-medium text-gray-600 mt-2 mb-1">Or Paste Image URL</label>
-          <input type="text" name="${key}" id="${key}Url" value="${(settings[key] && !settings[key].startsWith('data:')) ? settings[key] : ''}" class="w-full px-3 py-2 border rounded-lg text-xs focus:outline-none font-mono" style="border-color:#e2e8f0;" oninput="previewSectionUrl(this.value,'${key}')" />
+          <input type="text" name="${key}" id="${key}Url" value="${(settings[key] && !settings[key].startsWith('data:')) ? escHtml(settings[key]) : ''}" class="w-full px-3 py-2 border rounded-lg text-xs focus:outline-none font-mono" style="border-color:#e2e8f0;" oninput="previewSectionUrl(this.value,'${key}')" />
         </div>
         `).join('')}
+
+        <!-- Media Library Modal for Settings -->
+        <div id="settingsMediaModal" class="hidden fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4">
+          <div class="bg-white rounded-2xl max-w-4xl w-full max-h-[85vh] flex flex-col overflow-hidden shadow-2xl">
+            <div class="px-5 py-4 border-b border-slate-100 flex items-center justify-between">
+              <h3 class="font-bold text-slate-900 text-sm">Choose Image from Media Library</h3>
+              <button type="button" onclick="closeSettingsMediaPicker()" class="w-8 h-8 rounded-lg bg-slate-100 text-slate-600"><i class="fas fa-times"></i></button>
+            </div>
+            <div id="settingsMediaGrid" class="p-5 overflow-y-auto grid grid-cols-2 sm:grid-cols-4 md:grid-cols-5 gap-3 flex-1"></div>
+          </div>
+        </div>
+
         <script>
+          let activeSettingsMediaKey = '';
+          async function openSettingsMediaPicker(key) {
+            activeSettingsMediaKey = key;
+            const modal = document.getElementById('settingsMediaModal');
+            const grid = document.getElementById('settingsMediaGrid');
+            if (!modal || !grid) return;
+            grid.innerHTML = '<div class="col-span-full py-10 text-center text-xs text-slate-400">Loading library...</div>';
+            modal.classList.remove('hidden');
+            try {
+              const res = await fetch('/api/media?type=image', { credentials: 'same-origin' });
+              const data = await res.json();
+              const items = data.items || [];
+              if (!items.length) { grid.innerHTML = '<div class="col-span-full py-10 text-center text-xs text-slate-400">No images uploaded yet.</div>'; return; }
+              grid.innerHTML = items.map(function(m) {
+                const u = String(m.display_url || m.file_url || ('/api/media/' + m.id)).replace(/"/g,'&quot;');
+                const lbl = String(m.linked_label || m.file_name || 'Image').replace(/</g,'&lt;');
+                return '<button type="button" onclick="pickSettingsMedia(\'' + u + '\')" class="text-left rounded-lg overflow-hidden border border-slate-200 hover:border-amber-500 bg-white">' +
+                  '<div style="aspect-ratio:4/3;overflow:hidden;"><img src="' + u + '" class="w-full h-full object-cover" loading="lazy" /></div>' +
+                  '<p class="p-1.5 text-[10px] font-medium text-slate-700 truncate">' + lbl + '</p></button>';
+              }).join('');
+            } catch(_) {
+              grid.innerHTML = '<div class="col-span-full py-10 text-center text-xs text-red-500">Could not load media library.</div>';
+            }
+          }
+          function closeSettingsMediaPicker() { document.getElementById('settingsMediaModal')?.classList.add('hidden'); }
+          async function pickSettingsMedia(url) {
+            closeSettingsMediaPicker();
+            const key = activeSettingsMediaKey;
+            if (!key) return;
+            const fd = new FormData();
+            fd.append('_tab', 'cms');
+            fd.append(key, url);
+            await fetch('/admin/cms/save', { method:'POST', body:fd, credentials:'same-origin' }).catch(()=>{});
+            if (key === 'hero_bg_image') {
+              document.getElementById('heroBgImg').src = url;
+              document.getElementById('heroBgPreview').style.height = '120px';
+              document.getElementById('heroBgUrl').value = url;
+            } else {
+              previewSectionUrl(url, key);
+              const uEl = document.getElementById(key + 'Url');
+              if (uEl) uEl.value = url;
+              const statusEl = document.getElementById(key + 'UploadStatus');
+              if (statusEl) { statusEl.className = 'mt-1 text-xs font-medium text-green-600'; statusEl.textContent = '✓ Selected & saved from Library!'; statusEl.classList.remove('hidden'); }
+            }
+          }
           async function uploadServiceImg(input, key) {
             const rawFile = input.files[0]; if(!rawFile) return;
             const statusEl = document.getElementById(key+'UploadStatus');
@@ -13426,7 +14973,6 @@ function adminSettingsPage(settings: Record<string, string>): string {
             statusEl.classList.remove('hidden');
             const file = await compressSettingImg(rawFile);
             labelEl.textContent = file.name;
-            // Instant preview
             const reader = new FileReader();
             reader.onload = e => {
               const prev = document.getElementById(key+'Preview');
@@ -13434,7 +14980,6 @@ function adminSettingsPage(settings: Record<string, string>): string {
               prev.innerHTML = '<img id="' + key + 'Img" src="' + e.target.result + '" class="w-full h-full object-cover" alt="" />';
             };
             reader.readAsDataURL(file);
-            // Upload to server
             const fd = new FormData();
             fd.append('image', file);
             fd.append('setting_key', key);
@@ -13443,7 +14988,7 @@ function adminSettingsPage(settings: Record<string, string>): string {
               const data = await res.json();
               if(data.success) {
                 statusEl.className = 'mt-1 text-xs font-medium text-green-600';
-                statusEl.textContent = '✓ Saved! Image will appear on homepage immediately.';
+                statusEl.textContent = '✓ Saved to database! Live immediately.';
                 document.getElementById(key+'Url').value = data.url || '';
               } else {
                 statusEl.className = 'mt-1 text-xs font-medium text-red-600';
@@ -13456,7 +15001,7 @@ function adminSettingsPage(settings: Record<string, string>): string {
             setTimeout(() => { statusEl.classList.add('hidden'); }, 5000);
           }
           function previewSectionUrl(url, key) {
-            if(url && url.length > 10) {
+            if(url && url.length > 5) {
               const prev = document.getElementById(key+'Preview');
               prev.style.height='140px';
               var img2 = document.createElement('img'); img2.src = url; img2.style.cssText = 'width:100%;height:100%;object-fit:cover;display:block;'; prev.innerHTML = ''; prev.appendChild(img2);
@@ -13475,27 +15020,27 @@ function adminSettingsPage(settings: Record<string, string>): string {
       <div class="bg-white rounded-xl shadow-sm p-5 space-y-4">
         <h2 class="font-bold text-gray-800">Logo &amp; Branding</h2>
         <div class="grid grid-cols-2 gap-4">
-          <div><label class="block text-sm font-medium text-gray-700 mb-1">Logo Text</label><input type="text" name="logo_text" value="${settings.logo_text||'PureCrest'}" class="w-full px-3 py-2 border rounded-lg text-sm focus:outline-none" style="border-color:#e2e8f0;" /></div>
-          <div><label class="block text-sm font-medium text-gray-700 mb-1">Logo Subtitle</label><input type="text" name="logo_subtitle" value="${settings.logo_subtitle||'Properties'}" class="w-full px-3 py-2 border rounded-lg text-sm focus:outline-none" style="border-color:#e2e8f0;" /></div>
+          <div><label class="block text-sm font-medium text-gray-700 mb-1">Logo Text</label><input type="text" name="logo_text" value="${escHtml(settings.logo_text||'PureCrest')}" class="w-full px-3 py-2 border rounded-lg text-sm focus:outline-none" style="border-color:#e2e8f0;" /></div>
+          <div><label class="block text-sm font-medium text-gray-700 mb-1">Logo Subtitle</label><input type="text" name="logo_subtitle" value="${escHtml(settings.logo_subtitle||'Properties')}" class="w-full px-3 py-2 border rounded-lg text-sm focus:outline-none" style="border-color:#e2e8f0;" /></div>
         </div>
-        <div><label class="block text-sm font-medium text-gray-700 mb-1">Footer Tagline</label><input type="text" name="footer_tagline" value="${settings.footer_tagline||''}" class="w-full px-3 py-2 border rounded-lg text-sm focus:outline-none" style="border-color:#e2e8f0;" /></div>
+        <div><label class="block text-sm font-medium text-gray-700 mb-1">Footer Tagline</label><input type="text" name="footer_tagline" value="${escHtml(settings.footer_tagline||'')}" class="w-full px-3 py-2 border rounded-lg text-sm focus:outline-none" style="border-color:#e2e8f0;" /></div>
       </div>
 
       <!-- Contact Info -->
       <div class="bg-white rounded-xl shadow-sm p-5 space-y-4">
         <h2 class="font-bold text-gray-800">Contact Information</h2>
-        <div><label class="block text-sm font-medium text-gray-700 mb-1"><i class="fab fa-whatsapp text-green-500 mr-1"></i>WhatsApp Number</label><input type="text" name="whatsapp_number" value="${settings.whatsapp_number||'+2349130403970'}" class="w-full px-3 py-2 border rounded-lg text-sm focus:outline-none" style="border-color:#e2e8f0;" /></div>
-        <div><label class="block text-sm font-medium text-gray-700 mb-1">Contact Email</label><input type="email" name="contact_email" value="${settings.contact_email||'info@purecrest.ng'}" class="w-full px-3 py-2 border rounded-lg text-sm focus:outline-none" style="border-color:#e2e8f0;" /></div>
+        <div><label class="block text-sm font-medium text-gray-700 mb-1"><i class="fab fa-whatsapp text-green-500 mr-1"></i>WhatsApp Number</label><input type="text" name="whatsapp_number" value="${escHtml(settings.whatsapp_number||'+2349130403970')}" class="w-full px-3 py-2 border rounded-lg text-sm focus:outline-none" style="border-color:#e2e8f0;" /></div>
+        <div><label class="block text-sm font-medium text-gray-700 mb-1">Contact Email</label><input type="email" name="contact_email" value="${escHtml(settings.contact_email||'info@purecrest.ng')}" class="w-full px-3 py-2 border rounded-lg text-sm focus:outline-none" style="border-color:#e2e8f0;" /></div>
       </div>
 
       <!-- Social Links -->
       <div class="bg-white rounded-xl shadow-sm p-5 space-y-4">
         <h2 class="font-bold text-gray-800">Social Media Links</h2>
         <div class="grid grid-cols-2 gap-4">
-          <div><label class="block text-sm font-medium text-gray-700 mb-1"><i class="fab fa-facebook-f text-blue-600 mr-1"></i>Facebook</label><input type="text" name="facebook_url" value="${settings.facebook_url||'#'}" class="w-full px-3 py-2 border rounded-lg text-sm focus:outline-none" style="border-color:#e2e8f0;" /></div>
-          <div><label class="block text-sm font-medium text-gray-700 mb-1"><i class="fab fa-instagram text-pink-600 mr-1"></i>Instagram</label><input type="text" name="instagram_url" value="${settings.instagram_url||'#'}" class="w-full px-3 py-2 border rounded-lg text-sm focus:outline-none" style="border-color:#e2e8f0;" /></div>
-          <div><label class="block text-sm font-medium text-gray-700 mb-1"><i class="fab fa-twitter text-sky-500 mr-1"></i>Twitter/X</label><input type="text" name="twitter_url" value="${settings.twitter_url||'#'}" class="w-full px-3 py-2 border rounded-lg text-sm focus:outline-none" style="border-color:#e2e8f0;" /></div>
-          <div><label class="block text-sm font-medium text-gray-700 mb-1"><i class="fab fa-whatsapp text-green-500 mr-1"></i>WhatsApp Link</label><input type="text" name="whatsapp_url" value="${settings.whatsapp_url||'#'}" class="w-full px-3 py-2 border rounded-lg text-sm focus:outline-none" style="border-color:#e2e8f0;" /></div>
+          <div><label class="block text-sm font-medium text-gray-700 mb-1"><i class="fab fa-facebook-f text-blue-600 mr-1"></i>Facebook</label><input type="text" name="facebook_url" value="${escHtml(settings.facebook_url||'#')}" class="w-full px-3 py-2 border rounded-lg text-sm focus:outline-none" style="border-color:#e2e8f0;" /></div>
+          <div><label class="block text-sm font-medium text-gray-700 mb-1"><i class="fab fa-instagram text-pink-600 mr-1"></i>Instagram</label><input type="text" name="instagram_url" value="${escHtml(settings.instagram_url||'#')}" class="w-full px-3 py-2 border rounded-lg text-sm focus:outline-none" style="border-color:#e2e8f0;" /></div>
+          <div><label class="block text-sm font-medium text-gray-700 mb-1"><i class="fab fa-twitter text-sky-500 mr-1"></i>Twitter/X</label><input type="text" name="twitter_url" value="${escHtml(settings.twitter_url||'#')}" class="w-full px-3 py-2 border rounded-lg text-sm focus:outline-none" style="border-color:#e2e8f0;" /></div>
+          <div><label class="block text-sm font-medium text-gray-700 mb-1"><i class="fab fa-whatsapp text-green-500 mr-1"></i>WhatsApp Link</label><input type="text" name="whatsapp_url" value="${escHtml(settings.whatsapp_url||'#')}" class="w-full px-3 py-2 border rounded-lg text-sm focus:outline-none" style="border-color:#e2e8f0;" /></div>
         </div>
       </div>
 
@@ -13522,7 +15067,9 @@ function adminSettingsPage(settings: Record<string, string>): string {
 // ADMIN: TECHNOLOGY PAGE MANAGEMENT
 // ==========================================
 function adminTechnologyPage(settings: Record<string, string>): string {
-  const saved = false // route passes ?saved=1 but we read it inline
+  const currentHero = (settings.technology_hero_image && !settings.technology_hero_image.startsWith('data:'))
+    ? settings.technology_hero_image
+    : '/assets/aistudio/3C945DE4-8BB6-448E-8828-635AEAEE8958_d7ecfef0.png'
   const content = `
   <div class="max-w-3xl">
     <div class="flex items-center gap-3 mb-5">
@@ -13531,39 +15078,56 @@ function adminTechnologyPage(settings: Record<string, string>): string {
       </div>
       <div>
         <h1 class="text-lg font-bold text-gray-800">Pure Crest Technology Page</h1>
-        <p class="text-xs text-gray-500">Manage content, images, and services displayed on the /technology page</p>
+        <p class="text-xs text-gray-500">Manage the Technology hero image, content, and services displayed on /technology</p>
       </div>
     </div>
 
     <div id="techSaveAlert" class="hidden mb-4 px-4 py-3 bg-green-50 border border-green-200 rounded-xl text-green-700 text-sm font-medium flex items-center gap-2">
       <i class="fas fa-check-circle text-green-500"></i> Technology page settings saved successfully!
     </div>
+    <div id="techErrorAlert" class="hidden mb-4 px-4 py-3 bg-red-50 border border-red-200 rounded-xl text-red-700 text-sm font-medium flex items-center gap-2">
+      <i class="fas fa-exclamation-triangle text-red-500"></i> <span id="techErrorText"></span>
+    </div>
 
     <form method="POST" action="/admin/technology/save" enctype="multipart/form-data" class="space-y-5" onsubmit="document.getElementById('techSaveBtn').textContent='Saving...'; document.getElementById('techSaveBtn').disabled=true;">
+      <input type="hidden" name="clear_technology_hero" id="clearTechHeroFlag" value="0" />
       <!-- Hero Image -->
       <div class="bg-white rounded-xl shadow-sm p-5 space-y-4">
         <h2 class="font-bold text-gray-800 flex items-center gap-2"><i class="fas fa-image text-blue-400"></i>Hero Section Image</h2>
-        <p class="text-xs text-gray-500">The background image shown on the Technology page hero banner. Recommended: 1600×700px, JPG/PNG.</p>
-        <div id="techHeroPreview" class="rounded-xl overflow-hidden bg-gray-100 flex items-center justify-center transition-all" style="${settings.technology_hero_image ? 'height:160px;' : 'height:80px;'}">
-          ${settings.technology_hero_image
-            ? `<img id="techHeroImg" src="${settings.technology_hero_image}" style="width:100%;height:100%;object-fit:cover;display:block;" alt="Tech hero" onerror="this.style.display='none'" />`
-            : `<span id="techHeroImg" style="font-size:12px;color:#9ca3af;font-family:'Plus Jakarta Sans',sans-serif;">No image set — upload or paste a URL</span>`
-          }
+        <p class="text-xs text-gray-500">Upload a photo directly, pick an image from your Media Library, or paste an image URL. Uploads save immediately to the database.</p>
+        <div id="techHeroPreview" class="rounded-xl overflow-hidden bg-gray-100 flex items-center justify-center transition-all" style="height:180px;">
+          <img id="techHeroImg" src="${escHtml(currentHero)}" style="width:100%;height:100%;object-fit:cover;display:block;" alt="Tech hero" onerror="this.style.display='none'" />
         </div>
-        <div class="flex gap-3">
+        <div id="techHeroUploadStatus" class="hidden text-xs font-medium rounded-lg px-3 py-2"></div>
+        <div class="flex flex-wrap gap-2">
           <label class="flex-1 flex items-center gap-2 cursor-pointer border-2 border-dashed rounded-xl px-3 py-3 text-sm font-medium text-gray-600 hover:border-blue-400 hover:bg-blue-50 transition-colors" style="border-color:#d1d5db;">
             <i class="fas fa-cloud-upload-alt" style="color:#3B82F6;"></i>
-            <span id="techHeroFileLabel">Click to upload image</span>
-            <input type="file" name="technology_hero_image_file" id="techHeroFileInput" accept="image/*" class="hidden" onchange="previewTechHeroFile(this)" />
+            <span id="techHeroFileLabel">Upload image directly (saves immediately)</span>
+            <input type="file" name="technology_hero_image_file" id="techHeroFileInput" accept="image/*" class="hidden" onchange="uploadTechHeroInstant(this)" />
           </label>
+          <button type="button" onclick="openTechMediaPicker()" class="px-4 py-2 text-xs font-semibold bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl transition-colors">
+            <i class="fas fa-photo-film mr-1"></i>Choose from Library
+          </button>
           <button type="button" onclick="clearTechHero()" class="px-3 py-2 text-xs text-red-500 border rounded-xl hover:bg-red-50 transition-colors" style="border-color:#e2e8f0;" title="Clear">
             <i class="fas fa-trash-alt"></i>
           </button>
         </div>
         <div>
-          <label for="techHeroUrl" class="block text-xs font-medium text-gray-600 mb-1">Or Paste Image URL</label>
-          <input type="text" name="technology_hero_image" id="techHeroUrl" value="${(settings.technology_hero_image && !settings.technology_hero_image.startsWith('data:')) ? settings.technology_hero_image : ''}" class="w-full px-3 py-2 border rounded-xl text-xs font-mono focus:outline-none" style="border-color:#e2e8f0;" oninput="previewTechHeroUrl(this.value)" />
+          <label for="techHeroUrl" class="block text-xs font-medium text-gray-600 mb-1">Image URL (auto-filled after upload or paste custom URL)</label>
+          <input type="text" name="technology_hero_image" id="techHeroUrl" value="${(settings.technology_hero_image && !settings.technology_hero_image.startsWith('data:')) ? escHtml(settings.technology_hero_image) : ''}" class="w-full px-3 py-2 border rounded-xl text-xs font-mono focus:outline-none" style="border-color:#e2e8f0;" oninput="previewTechHeroUrl(this.value)" />
         </div>
+
+        <!-- Media Library Modal -->
+        <div id="techMediaModal" class="hidden fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4">
+          <div class="bg-white rounded-2xl max-w-4xl w-full max-h-[85vh] flex flex-col overflow-hidden shadow-2xl">
+            <div class="px-5 py-4 border-b border-slate-100 flex items-center justify-between">
+              <h3 class="font-bold text-slate-900 text-sm">Select Technology Hero Image</h3>
+              <button type="button" onclick="closeTechMediaPicker()" class="w-8 h-8 rounded-lg bg-slate-100 text-slate-600"><i class="fas fa-times"></i></button>
+            </div>
+            <div id="techMediaGrid" class="p-5 overflow-y-auto grid grid-cols-2 sm:grid-cols-4 md:grid-cols-5 gap-3 flex-1"></div>
+          </div>
+        </div>
+
         <script>
           function compressTechHeroImg(file) {
             return new Promise((resolve) => {
@@ -13601,59 +15165,111 @@ function adminTechnologyPage(settings: Record<string, string>): string {
               img.src = objUrl;
             });
           }
-          async function previewTechHeroFile(input) {
-            const rawFile = input.files[0]; if(!rawFile) return;
+          async function uploadTechHeroInstant(input) {
+            const rawFile = input.files && input.files[0]; if(!rawFile) return;
+            const statusEl = document.getElementById('techHeroUploadStatus');
+            statusEl.className = 'text-xs font-medium rounded-lg px-3 py-2 bg-blue-50 text-blue-700';
+            statusEl.textContent = 'Optimizing & uploading image to database...';
+            statusEl.classList.remove('hidden');
             const file = await compressTechHeroImg(rawFile);
+            const fd = new FormData();
+            fd.append('image', file);
+            fd.append('setting_key', 'technology_hero_image');
             try {
-              const dt = new DataTransfer();
-              dt.items.add(file);
-              input.files = dt.files;
-            } catch(_) {}
-            const reader = new FileReader();
-            reader.onload = e => {
-              const prev = document.getElementById('techHeroPreview');
-              let img = document.getElementById('techHeroImg');
-              if(img.tagName === 'SPAN') {
-                const newImg = document.createElement('img');
-                newImg.id = 'techHeroImg'; newImg.style = 'width:100%;height:100%;object-fit:cover;display:block;';
-                img.replaceWith(newImg); img = newImg;
+              const res = await fetch('/api/upload-service-image', { method: 'POST', body: fd, credentials: 'same-origin' });
+              const data = await res.json();
+              if (data.success && data.url) {
+                document.getElementById('clearTechHeroFlag').value = '0';
+                document.getElementById('techHeroUrl').value = data.url;
+                previewTechHeroUrl(data.url);
+                document.getElementById('techHeroFileLabel').textContent = file.name;
+                statusEl.className = 'text-xs font-medium rounded-lg px-3 py-2 bg-emerald-50 text-emerald-700';
+                statusEl.textContent = '✓ Uploaded & saved to /technology immediately!';
+              } else {
+                statusEl.className = 'text-xs font-medium rounded-lg px-3 py-2 bg-red-50 text-red-700';
+                statusEl.textContent = 'Upload failed: ' + (data.error || 'Unknown error');
               }
-              img.src = e.target.result;
-              prev.style.height='160px';
-              document.getElementById('techHeroFileLabel').textContent = file.name;
-              document.getElementById('techHeroUrl').value = '';
-            };
-            reader.readAsDataURL(file);
+            } catch(_) {
+              statusEl.className = 'text-xs font-medium rounded-lg px-3 py-2 bg-red-50 text-red-700';
+              statusEl.textContent = 'Network error uploading Technology hero image.';
+            }
+            input.value = '';
+          }
+          async function openTechMediaPicker() {
+            const modal = document.getElementById('techMediaModal');
+            const grid = document.getElementById('techMediaGrid');
+            if (!modal || !grid) return;
+            grid.innerHTML = '<div class="col-span-full py-10 text-center text-xs text-slate-400">Loading library...</div>';
+            modal.classList.remove('hidden');
+            try {
+              const res = await fetch('/api/media?type=image', { credentials: 'same-origin' });
+              const data = await res.json();
+              const items = data.items || [];
+              if (!items.length) { grid.innerHTML = '<div class="col-span-full py-10 text-center text-xs text-slate-400">No images uploaded yet.</div>'; return; }
+              grid.innerHTML = items.map(function(m) {
+                const u = String(m.display_url || m.file_url || ('/api/media/' + m.id)).replace(/"/g,'&quot;');
+                const lbl = String(m.linked_label || m.file_name || 'Image').replace(/</g,'&lt;');
+                return '<button type="button" onclick="pickTechMedia(\\'' + u.replace(/'/g, '') + '\\')" class="text-left rounded-lg overflow-hidden border border-slate-200 hover:border-blue-500 bg-white">' +
+                  '<div style="aspect-ratio:4/3;overflow:hidden;"><img src="' + u + '" class="w-full h-full object-cover" loading="lazy" /></div>' +
+                  '<p class="p-1.5 text-[10px] font-medium text-slate-700 truncate">' + lbl + '</p></button>';
+              }).join('');
+            } catch(_) {
+              grid.innerHTML = '<div class="col-span-full py-10 text-center text-xs text-red-500">Could not load library.</div>';
+            }
+          }
+          function closeTechMediaPicker() { document.getElementById('techMediaModal')?.classList.add('hidden'); }
+          async function pickTechMedia(url) {
+            closeTechMediaPicker();
+            document.getElementById('clearTechHeroFlag').value = '0';
+            document.getElementById('techHeroUrl').value = url;
+            previewTechHeroUrl(url);
+            const fd = new FormData();
+            fd.append('_tab', 'technology');
+            fd.append('technology_hero_image', url);
+            await fetch('/admin/cms/save', { method:'POST', body:fd, credentials:'same-origin' }).catch(()=>{});
+            const statusEl = document.getElementById('techHeroUploadStatus');
+            if (statusEl) {
+              statusEl.className = 'text-xs font-medium rounded-lg px-3 py-2 bg-emerald-50 text-emerald-700';
+              statusEl.textContent = '✓ Technology hero updated from Media Library!';
+              statusEl.classList.remove('hidden');
+            }
           }
           function previewTechHeroUrl(url) {
-            if(url.length > 10) {
+            if(url && url.length > 5) {
+              document.getElementById('clearTechHeroFlag').value = '0';
               let img = document.getElementById('techHeroImg');
               if(img.tagName === 'SPAN') {
                 const newImg = document.createElement('img');
                 newImg.id = 'techHeroImg'; newImg.style = 'width:100%;height:100%;object-fit:cover;display:block;';
                 img.replaceWith(newImg); img = newImg;
               }
+              img.style.display = 'block';
               img.src = url;
-              document.getElementById('techHeroPreview').style.height='160px';
+              document.getElementById('techHeroPreview').style.height='180px';
             }
           }
           function clearTechHero() {
             const prev = document.getElementById('techHeroPreview');
             let img = document.getElementById('techHeroImg');
-            if(img.tagName === 'IMG') img.src = '';
+            if(img && img.tagName === 'IMG') { img.src = ''; img.style.display = 'none'; }
             prev.style.height='80px';
             document.getElementById('techHeroUrl').value = '';
+            document.getElementById('clearTechHeroFlag').value = '1';
             document.getElementById('techHeroFileInput').value = '';
-            document.getElementById('techHeroFileLabel').textContent = 'Click to upload image';
+            document.getElementById('techHeroFileLabel').textContent = 'Upload image directly (saves immediately)';
           }
           window.addEventListener('pageshow', function() {
             const btn = document.getElementById('techSaveBtn');
             if (btn) { btn.disabled = false; btn.innerHTML = '<i class="fas fa-save mr-2"></i>Save Technology Settings'; }
           });
-          // Check if page was just saved
-          if(window.location.search.includes('saved=1')) {
+          const qs = new URLSearchParams(window.location.search);
+          if(qs.get('saved') === '1') {
             document.getElementById('techSaveAlert').classList.remove('hidden');
             setTimeout(() => document.getElementById('techSaveAlert').classList.add('hidden'), 4000);
+          }
+          if(qs.get('error')) {
+            document.getElementById('techErrorText').textContent = qs.get('error');
+            document.getElementById('techErrorAlert').classList.remove('hidden');
           }
         </script>
       </div>
@@ -13663,11 +15279,11 @@ function adminTechnologyPage(settings: Record<string, string>): string {
         <h2 class="font-bold text-gray-800 flex items-center gap-2"><i class="fas fa-heading text-blue-400"></i>Page Introduction</h2>
         <div>
           <label class="block text-sm font-medium text-gray-700 mb-1">Hero Headline Override <span class="text-xs text-gray-400">(leave blank to use default)</span></label>
-          <input type="text" name="technology_intro_title" value="${settings.technology_intro_title || ''}" class="w-full px-3 py-2 border rounded-xl text-sm focus:outline-none" style="border-color:#e2e8f0;" />
+          <input type="text" name="technology_intro_title" value="${escHtml(settings.technology_intro_title || '')}" class="w-full px-3 py-2 border rounded-xl text-sm focus:outline-none" style="border-color:#e2e8f0;" />
         </div>
         <div>
           <label class="block text-sm font-medium text-gray-700 mb-1">Hero Sub-text Override <span class="text-xs text-gray-400">(leave blank to use default)</span></label>
-          <textarea name="technology_intro_body" rows="3" class="w-full px-3 py-2 border rounded-xl text-sm focus:outline-none" style="border-color:#e2e8f0;">${settings.technology_intro_body || ''}</textarea>
+          <textarea name="technology_intro_body" rows="3" class="w-full px-3 py-2 border rounded-xl text-sm focus:outline-none" style="border-color:#e2e8f0;">${escHtml(settings.technology_intro_body || '')}</textarea>
         </div>
       </div>
 
@@ -13684,9 +15300,9 @@ function adminTechnologyPage(settings: Record<string, string>): string {
         <div class="border rounded-xl p-4 space-y-2" style="border-color:#f0f0f0;">
           <p class="text-xs font-semibold text-gray-500 uppercase tracking-wide">${s.hint}</p>
           <label class="block text-xs font-medium text-gray-600">Section Title</label>
-          <input type="text" name="${s.key}_title" value="${settings[s.key+'_title'] || ''}" class="w-full px-3 py-2 border rounded-lg text-sm focus:outline-none" style="border-color:#e2e8f0;" />
+          <input type="text" name="${s.key}_title" value="${escHtml(settings[s.key+'_title'] || '')}" class="w-full px-3 py-2 border rounded-lg text-sm focus:outline-none" style="border-color:#e2e8f0;" />
           <label class="block text-xs font-medium text-gray-600">Section Description</label>
-          <textarea name="${s.key}_body" rows="2" class="w-full px-3 py-2 border rounded-lg text-sm focus:outline-none" style="border-color:#e2e8f0;">${settings[s.key+'_body'] || ''}</textarea>
+          <textarea name="${s.key}_body" rows="2" class="w-full px-3 py-2 border rounded-lg text-sm focus:outline-none" style="border-color:#e2e8f0;">${escHtml(settings[s.key+'_body'] || '')}</textarea>
         </div>
         `).join('')}
       </div>
@@ -13697,7 +15313,7 @@ function adminTechnologyPage(settings: Record<string, string>): string {
         <div class="text-xs text-blue-700 space-y-1">
           <p class="font-semibold">Technology Page Live URL: <a href="/technology" target="_blank" class="underline hover:text-blue-900">/technology</a></p>
           <p>The Technology page is accessible from the main navigation (Services dropdown) and the homepage service cards section.</p>
-          <p>Use <strong>Site Settings</strong> to change the homepage service card image for Technology (Card 3).</p>
+          <p>Use <strong>Site Settings</strong> or <strong>Dashboard</strong> to change homepage card images as well.</p>
         </div>
       </div>
 
