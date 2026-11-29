@@ -646,7 +646,10 @@ app.get('/admin/properties', async (c) => {
   return c.html(adminPropertiesPage(properties, total, page, limit, { search, category }))
 })
 
-app.get('/admin/properties/new', (c) => c.html(adminPropertyFormPage(null, [], false, [])))
+app.get('/admin/properties/new', (c) => {
+  const initialCategory = (c.req.query('category') || '').trim()
+  return c.html(adminPropertyFormPage(null, [], false, [], initialCategory))
+})
 
 app.get('/admin/properties/:id/edit', async (c) => {
   const db = c.env.DB
@@ -1299,7 +1302,8 @@ app.post('/api/rooms/:id/update', async (c) => {
     const bedrooms = parseInt(String(body.bedrooms || 1)) || 1
     const bathrooms = parseInt(String(body.bathrooms || 1)) || 1
     const amenities = Array.isArray(body.amenities) ? body.amenities.map((s: any) => String(s).trim()).filter(Boolean) : []
-    const images = Array.isArray(body.images) ? body.images.map((s: any) => String(s).trim()).filter(Boolean) : []
+    const rawImages = Array.isArray(body.images) ? body.images.map((s: any) => String(s).trim()).filter(Boolean) : []
+    const images = await resolveAndPreserveImages(db, rawImages, 'property_rooms', roomId)
     const isAvailable = body.is_available === 0 || body.is_available === false ? 0 : 1
     const sortOrder = parseInt(String(body.sort_order || 0)) || 0
     const existing = await db.prepare(`SELECT property_id FROM property_rooms WHERE id = ?`).bind(roomId).first() as any
@@ -1658,6 +1662,16 @@ app.post('/admin/properties/save', async (c) => {
                     await db.prepare(`UPDATE media_uploads SET property_id = ?, room_id = ? WHERE id = ?`).bind(newId, rmId, mediaId).run()
                   } catch (_) {}
                 }
+              }
+            }
+            if (categoryVal === 'short-let' && mainPriceVal === 0 && nightPriceVal === 0) {
+              const roomRates = pendingRooms
+                .map((rm: any) => parseFloat(String(rm?.price_per_night || 0)) || 0)
+                .filter((p: number) => p > 0)
+              if (roomRates.length > 0) {
+                const minRate = Math.min(...roomRates)
+                await db.prepare(`UPDATE properties SET price = ?, price_per_night = ? WHERE id = ?`)
+                  .bind(minRate, minRate, newId).run().catch(() => {})
               }
             }
           }
@@ -3860,7 +3874,7 @@ function homePage(featured: any[], recent: any[], settings: Record<string, strin
     const deduped = Array.from(new Set(raw.map((u) => String(u || '').trim()).filter(Boolean)))
     return deduped.length > 0 ? deduped : [richgateHeroThumb]
   })()
-  const richgateStartPrice = richgateProp?.min_room_price || richgateProp?.price_per_night || 55000
+  const richgateStartPrice = richgateProp?.min_room_price || richgateProp?.price_per_night || 60000
   const otherFeatured = richgateProp
     ? featured.filter((p: any) => p.id !== richgateProp.id && p.listing_id !== richgateProp.listing_id)
     : featured
@@ -4061,7 +4075,7 @@ function homePage(featured: any[], recent: any[], settings: Record<string, strin
                 ${(richgateRoomsPreview.length > 0 ? richgateRoomsPreview : [
                   { room_name: 'Deluxe Studio with Kitchenette', price_per_night: 65500, images: '["/assets/aistudio/C9775D2D-5C32-4EDC-9072-A3320F21BA93_0df87c78.png"]' },
                   { room_name: 'One Bedroom Suite Apartment', price_per_night: 80000, images: '["/assets/aistudio/IMG_1793_3e8044d1.jpeg"]' },
-                  { room_name: 'Standard Studio with Kitchenette', price_per_night: 55000, images: '["/assets/aistudio/IMG_2050_feea3d0a.png"]' },
+                  { room_name: 'Standard Studio with Kitchenette', price_per_night: 60000, images: '["/assets/aistudio/IMG_2050_feea3d0a.png"]' },
                   { room_name: 'One Bedroom Suite', price_per_night: 75000, images: '["/assets/aistudio/IMG_2192_852c7555.png"]' },
                 ]).slice(0, 4).map((rm: any) => {
                   let rImgs: string[] = []
@@ -4285,7 +4299,7 @@ function homePage(featured: any[], recent: any[], settings: Record<string, strin
           <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <!-- Airbnb Card -->
             <div style="background:rgba(255,255,255,0.05); border:1px solid rgba(255,255,255,0.12); border-radius:14px; padding:22px;">
-              <div class="flex items-center gap-3 mb-3">
+              <div class="flex items-center gap-3">
                 <div style="width:42px; height:42px; border-radius:10px; background:#FF5A5F; display:flex; align-items:center; justify-content:center; flex-shrink:0;">
                   <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2.5c-2.2 4-5.5 9.2-5.5 13A5.5 5.5 0 0 0 12 21a5.5 5.5 0 0 0 5.5-5.5c0-3.8-3.3-9-5.5-13z"/><circle cx="12" cy="14" r="2"/></svg>
                 </div>
@@ -4294,12 +4308,11 @@ function homePage(featured: any[], recent: any[], settings: Record<string, strin
                   <p style="font-size:0.72rem; color:rgba(255,255,255,0.62); margin:0;">Shortlets &amp; Studios</p>
                 </div>
               </div>
-              <p style="font-size:0.8rem; line-height:1.55; color:rgba(255,255,255,0.72); margin:0;">Search-rank optimization, Superhost standards, and instant verified bookings.</p>
             </div>
 
             <!-- Booking.com Card -->
             <div style="background:rgba(255,255,255,0.05); border:1px solid rgba(255,255,255,0.12); border-radius:14px; padding:22px;">
-              <div class="flex items-center gap-3 mb-3">
+              <div class="flex items-center gap-3">
                 <div style="width:42px; height:42px; border-radius:10px; background:#003580; border:1px solid rgba(255,255,255,0.2); display:flex; align-items:center; justify-content:center; flex-shrink:0;">
                   <span style="font-family:'Plus Jakarta Sans',sans-serif; font-weight:800; font-size:1.1rem; color:#fff;">B.</span>
                 </div>
@@ -4308,12 +4321,11 @@ function homePage(featured: any[], recent: any[], settings: Record<string, strin
                   <p style="font-size:0.72rem; color:rgba(255,255,255,0.62); margin:0;">Hotels &amp; Suites</p>
                 </div>
               </div>
-              <p style="font-size:0.8rem; line-height:1.55; color:rgba(255,255,255,0.72); margin:0;">Extranet setup, room parity management, and international corporate travellers.</p>
             </div>
 
             <!-- Expedia Card -->
             <div style="background:rgba(255,255,255,0.05); border:1px solid rgba(255,255,255,0.12); border-radius:14px; padding:22px;">
-              <div class="flex items-center gap-3 mb-3">
+              <div class="flex items-center gap-3">
                 <div style="width:42px; height:42px; border-radius:10px; background:#FFC72C; display:flex; align-items:center; justify-content:center; flex-shrink:0;">
                   <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#00254D" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17.8 19.2 16 11l3.5-3.5C21 6 21.5 4 21 3c-1-.5-3 0-4.5 1.5L13 8 4.8 6.2c-.5-.1-.9.2-1.1.7l-.3.7 6 3.5-3.3 3.3-2.5-.5-.6.6 3.2 2 2 3.2.6-.6-.5-2.5 3.3-3.3 3.5 6 .7-.3c.5-.2.8-.6.7-1.1z"/></svg>
                 </div>
@@ -4322,12 +4334,11 @@ function homePage(featured: any[], recent: any[], settings: Record<string, strin
                   <p style="font-size:0.72rem; color:rgba(255,255,255,0.62); margin:0;">Global Hospitality Reach</p>
                 </div>
               </div>
-              <p style="font-size:0.8rem; line-height:1.55; color:rgba(255,255,255,0.72); margin:0;">Partner Central optimization driving high-intent hotel and serviced apartment stays globally.</p>
             </div>
 
             <!-- Vrbo Card -->
             <div style="background:rgba(255,255,255,0.05); border:1px solid rgba(255,255,255,0.12); border-radius:14px; padding:22px;">
-              <div class="flex items-center gap-3 mb-3">
+              <div class="flex items-center gap-3">
                 <div style="width:42px; height:42px; border-radius:10px; background:#C9A84C; display:flex; align-items:center; justify-content:center; flex-shrink:0;">
                   <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#051C12" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/></svg>
                 </div>
@@ -4336,7 +4347,6 @@ function homePage(featured: any[], recent: any[], settings: Record<string, strin
                   <p style="font-size:0.72rem; color:rgba(255,255,255,0.62); margin:0;">Multi-Channel Sync</p>
                 </div>
               </div>
-              <p style="font-size:0.8rem; line-height:1.55; color:rgba(255,255,255,0.72); margin:0;">Seamless rate parity across Vrbo, Google Hotels, and commission-free bookings.</p>
             </div>
           </div>
         </div>
@@ -5320,7 +5330,7 @@ function propertyDetailPage(prop: any, similar: any[], agent: any, videos: any[]
           </div>
           <div>
             <label for="mobileInqMsg" class="block text-xs font-semibold text-gray-700 mb-1">Message</label>
-            <textarea id="mobileInqMsg" rows="3" class="w-full px-3 py-2.5 border rounded-xl text-sm focus:outline-none bg-gray-50 resize-none" style="border-color:#e2e8f0;">I am interested in this property. Please contact me.</textarea>
+            <textarea id="mobileInqMsg" rows="3" class="w-full px-3 py-2.5 border rounded-xl text-sm focus:outline-none bg-gray-50 resize-none" style="border-color:#e2e8f0;"></textarea>
           </div>
           <button type="submit" class="w-full btn-gold text-white py-3 rounded-xl font-semibold text-sm">Send Enquiry</button>
         </form>
@@ -5844,7 +5854,7 @@ function propertyDetailPage(prop: any, similar: any[], agent: any, videos: any[]
 
                 <!-- Promo / Corporate Code -->
                 <div>
-                  <label for="promoCodeInput" class="text-[11px] font-semibold text-gray-600 block mb-1">Promo Code <span class="text-gray-400 font-normal">(e.g. PURECREST10, RICHGATE15 · 7+ nights 10% off)</span></label>
+                  <label for="promoCodeInput" class="text-[11px] font-semibold text-gray-600 block mb-1">Promo Code <span class="text-gray-400 font-normal">(7+ nights 10% off)</span></label>
                   <div class="flex gap-1.5">
                     <input type="text" id="promoCodeInput" class="flex-1 px-2.5 py-2 border border-gray-300 rounded-lg text-xs uppercase bg-gray-50 focus:outline-none focus:border-[#C9A84C]" />
                     <button type="button" onclick="applyPromoCode()" class="px-3 py-2 rounded-lg bg-[#051C12] text-white text-xs font-bold cursor-pointer">Apply</button>
@@ -6275,7 +6285,7 @@ function propertyDetailPage(prop: any, similar: any[], agent: any, videos: any[]
               </div>
               <div>
                 <label for="inquiryMsg" class="block text-xs font-semibold text-gray-700 mb-1">Message</label>
-                <textarea id="inquiryMsg" rows="3" class="w-full px-3 py-2 border rounded-lg text-sm focus:outline-none bg-gray-50 resize-none" style="border-color:#e2e8f0;">I am interested in this property. Please contact me.</textarea>
+                <textarea id="inquiryMsg" rows="3" class="w-full px-3 py-2 border rounded-lg text-sm focus:outline-none bg-gray-50 resize-none" style="border-color:#e2e8f0;"></textarea>
               </div>
               <button type="submit" class="w-full btn-gold text-white py-3 rounded-xl font-semibold text-sm">Send Enquiry</button>
             </form>
@@ -11610,8 +11620,15 @@ function adminPropertiesPage(properties: any[], total: number, page: number, lim
 // ADMIN PROPERTY FORM PAGE — upgraded with instant DB image sync,
 // in-place photo replacement, reordering, and Shortlet Rooms Manager
 // ============================================================
-function adminPropertyFormPage(property: any, videos: any[] = [], showSavedBanner: boolean = false, rooms: any[] = []): string {
+function adminPropertyFormPage(property: any, videos: any[] = [], showSavedBanner: boolean = false, rooms: any[] = [], initialCategory: string = ''): string {
   const isEdit = !!property
+  const allowedCategories = new Set(['buy', 'rent', 'short-let', 'land', 'commercial'])
+  const selectedCategory = isEdit
+    ? (property?.category || 'buy')
+    : (allowedCategories.has(initialCategory) ? initialCategory : 'buy')
+  const selectedPricePeriod = isEdit
+    ? (property?.price_period || 'outright')
+    : (selectedCategory === 'short-let' ? 'night' : 'outright')
   const facilities = property ? getFacilities(property).join('\n') : ''
   const amenities  = property ? getAmenities(property).join('\n') : ''
   const allExistingImages = property
@@ -11622,7 +11639,7 @@ function adminPropertyFormPage(property: any, videos: any[] = [], showSavedBanne
     : ''
   const propId = property?.id ? String(property.id) : ''
   const propListingId = property?.listing_id || ''
-  const isShortLetInitial = (property?.category || '') === 'short-let'
+  const isShortLetInitial = selectedCategory === 'short-let'
   const imagesJson = JSON.stringify(allExistingImages).replace(/</g, '\\u003c')
   const videosJson = JSON.stringify(
     (videos || []).map((v: any) => ({ id: v.id, title: v.title || 'Property Video', size: v.file_size || 0, url: v.video_url || '' }))
@@ -11775,18 +11792,18 @@ function adminPropertyFormPage(property: any, videos: any[] = [], showSavedBanne
         <div>
           <label class="block text-xs font-semibold uppercase tracking-wide text-slate-600 mb-1">Property Type</label>
           <select name="property_type" class="w-full px-3 py-2 border border-slate-200 rounded-lg text-sm focus:outline-none bg-white">
-            ${['Apartment','Duplex','Detached House','Terrace','Bungalow','Penthouse','Studio','Villa','Land','Commercial','Flat']
+            ${['Apartment','Serviced Apartment','Hotel','Duplex','Detached House','Terrace','Bungalow','Penthouse','Studio','Villa','Land','Commercial','Flat']
               .map(t => `<option value="${t}" ${property?.property_type===t?'selected':''}>${t}</option>`).join('')}
           </select>
         </div>
         <div>
           <label class="block text-xs font-semibold uppercase tracking-wide text-slate-600 mb-1">Category</label>
           <select name="category" id="categorySelect" class="w-full px-3 py-2 border border-slate-200 rounded-lg text-sm focus:outline-none bg-white">
-            <option value="buy" ${property?.category==='buy'?'selected':''}>For Sale</option>
-            <option value="rent" ${property?.category==='rent'?'selected':''}>For Rent</option>
-            <option value="short-let" ${property?.category==='short-let'?'selected':''}>Short Let</option>
-            <option value="land" ${property?.category==='land'?'selected':''}>Land</option>
-            <option value="commercial" ${property?.category==='commercial'?'selected':''}>Commercial</option>
+            <option value="buy" ${selectedCategory==='buy'?'selected':''}>For Sale</option>
+            <option value="rent" ${selectedCategory==='rent'?'selected':''}>For Rent</option>
+            <option value="short-let" ${selectedCategory==='short-let'?'selected':''}>Short Let</option>
+            <option value="land" ${selectedCategory==='land'?'selected':''}>Land</option>
+            <option value="commercial" ${selectedCategory==='commercial'?'selected':''}>Commercial</option>
           </select>
         </div>
         <div>
@@ -11796,11 +11813,11 @@ function adminPropertyFormPage(property: any, videos: any[] = [], showSavedBanne
         </div>
         <div>
           <label class="block text-xs font-semibold uppercase tracking-wide text-slate-600 mb-1">Price Period</label>
-          <select name="price_period" class="w-full px-3 py-2 border border-slate-200 rounded-lg text-sm focus:outline-none bg-white">
-            <option value="outright" ${property?.price_period==='outright'?'selected':''}>Outright</option>
-            <option value="year"     ${property?.price_period==='year'?'selected':''}>Per Year</option>
-            <option value="month"    ${property?.price_period==='month'?'selected':''}>Per Month</option>
-            <option value="night"    ${property?.price_period==='night'?'selected':''}>Per Night</option>
+          <select name="price_period" id="pricePeriodSelect" class="w-full px-3 py-2 border border-slate-200 rounded-lg text-sm focus:outline-none bg-white">
+            <option value="outright" ${selectedPricePeriod==='outright'?'selected':''}>Outright</option>
+            <option value="year"     ${selectedPricePeriod==='year'?'selected':''}>Per Year</option>
+            <option value="month"    ${selectedPricePeriod==='month'?'selected':''}>Per Month</option>
+            <option value="night"    ${selectedPricePeriod==='night'?'selected':''}>Per Night</option>
           </select>
         </div>
         <div><label class="block text-xs font-semibold uppercase tracking-wide text-slate-600 mb-1">Bedrooms</label><input type="number" name="bedrooms" value="${property?.bedrooms || 0}" min="0" class="w-full px-3 py-2 border border-slate-200 rounded-lg text-sm" /></div>
@@ -11976,7 +11993,7 @@ function adminPropertyFormPage(property: any, videos: any[] = [], showSavedBanne
             <i class="fas fa-moon text-violet-600"></i>
             <h2 class="font-bold text-slate-800">Short Let Details <span class="font-normal text-slate-400 text-xs">(for short-let listings)</span></h2>
           </div>
-          <a href="#shortletRoomsSection" id="jumpToRoomsLink" class="${isShortLetInitial ? '' : 'hidden '}text-xs font-semibold text-violet-700 hover:underline">Manage Rooms &amp; Room Photos ↓</a>
+          <a href="#shortletRoomsSection" id="jumpToRoomsLink" class="text-xs font-semibold text-violet-700 hover:underline">Add &amp; Manage Rooms ↓</a>
         </div>
         <div><label class="block text-xs font-semibold uppercase tracking-wide text-slate-600 mb-1">Price Per Night (₦)</label><input type="number" name="price_per_night" value="${property?.price_per_night || ''}" class="w-full px-3 py-2 border border-slate-200 rounded-lg text-sm" /></div>
         <div><label class="block text-xs font-semibold uppercase tracking-wide text-slate-600 mb-1">Min Nights</label><input type="number" name="min_nights" value="${property?.min_nights || 1}" min="1" class="w-full px-3 py-2 border border-slate-200 rounded-lg text-sm" /></div>
@@ -11986,37 +12003,28 @@ function adminPropertyFormPage(property: any, videos: any[] = [], showSavedBanne
           <textarea name="house_rules" rows="3" class="w-full px-3 py-2 border border-slate-200 rounded-lg text-sm">${escHtml(houseRules)}</textarea>
         </div>
       </div>
-
-      <div class="flex items-center gap-3">
-        <button type="submit" id="submitBtn"
-          class="btn-gold text-white px-8 py-3 rounded-xl font-semibold flex items-center gap-2 shadow-sm">
-          <i class="fas fa-save"></i>
-          ${isEdit ? 'Update Property' : 'Save Property'}
-        </button>
-        <a href="/admin/properties" class="bg-slate-200 text-slate-700 px-6 py-3 rounded-xl font-medium hover:bg-slate-300 transition-colors">Cancel</a>
-      </div>
     </form>
 
-    <!-- ── SHORTLET ROOMS & UNITS MANAGER (outside propForm so room edits save independently) ── -->
-    <div id="shortletRoomsSection" class="${isShortLetInitial ? '' : 'hidden '}bg-white rounded-xl border border-slate-200/80 shadow-sm p-5 space-y-4">
+    <!-- ── SHORTLET ROOMS & UNITS MANAGER (outside propForm so room edits save independently; primary Save button sits below) ── -->
+    <div id="shortletRoomsSection" class="bg-white rounded-xl border border-slate-200/80 shadow-sm p-5 space-y-4">
       <div class="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-slate-100">
         <div class="flex items-center gap-2.5">
           <div class="w-9 h-9 rounded-lg bg-violet-50 text-violet-700 flex items-center justify-center"><i class="fas fa-bed"></i></div>
           <div>
-            <h2 class="font-bold text-slate-900">Shortlet Rooms &amp; Units</h2>
-            <p class="text-xs text-slate-500">Add individual suites/rooms with separate nightly pricing and dedicated room photo galleries.</p>
+            <h2 class="font-bold text-slate-900">Rooms, Suites &amp; Units</h2>
+            <p class="text-xs text-slate-500">Add and manage individual rooms or suites with separate nightly pricing, capacity, amenities, and room photo galleries.</p>
           </div>
         </div>
         <div class="flex items-center gap-2">
           <span id="roomsCountBadge" class="text-xs font-semibold px-2.5 py-1 rounded-full bg-violet-50 text-violet-700">0 rooms</span>
-          <button type="button" id="openNewRoomBtn" class="px-3.5 py-2 rounded-lg text-xs font-semibold text-white" style="background:#0B1F3A;"><i class="fas fa-plus mr-1.5"></i>Add Room / Suite</button>
+          <button type="button" id="openNewRoomBtn" class="px-3.5 py-2 rounded-lg text-xs font-semibold text-white cursor-pointer" style="background:#0B1F3A;"><i class="fas fa-plus mr-1.5"></i>Add Room / Suite</button>
         </div>
       </div>
 
       ${!isEdit ? `
-        <div class="rounded-xl bg-amber-50 border border-amber-200 px-4 py-3 flex items-start gap-2.5 text-xs text-amber-900">
+        <div id="roomsCategoryNotice" class="rounded-xl bg-amber-50 border border-amber-200 px-4 py-3 flex items-start gap-2.5 text-xs text-amber-900">
           <i class="fas fa-info-circle text-amber-600 mt-0.5"></i>
-          <span>Add room types and upload their photos below right now — all queued rooms and database-backed photos will publish automatically when you click <strong>Save Property</strong>.</span>
+          <span>Add rooms and upload their photos below right now — click <strong>Save Room</strong> to queue each unit (or leave the editor filled) and all queued rooms &amp; photos will publish automatically when you click <strong>Save Property</strong>.</span>
         </div>
       ` : ''}
 
@@ -12116,6 +12124,16 @@ function adminPropertyFormPage(property: any, videos: any[] = [], showSavedBanne
           </button>
         </div>
       </div>
+    </div>
+
+    <!-- Primary Property Save / Update Bar -->
+    <div class="flex flex-wrap items-center gap-3 pt-1">
+      <button type="submit" form="propForm" id="submitBtn"
+        class="btn-gold text-white px-8 py-3 rounded-xl font-semibold flex items-center gap-2 shadow-sm cursor-pointer">
+        <i class="fas fa-save"></i>
+        ${isEdit ? 'Update Property' : 'Save Property'}
+      </button>
+      <a href="/admin/properties" class="bg-slate-200 text-slate-700 px-6 py-3 rounded-xl font-medium hover:bg-slate-300 transition-colors">Cancel</a>
     </div>
   </div>
 
@@ -12244,16 +12262,21 @@ function adminPropertyFormPage(property: any, videos: any[] = [], showSavedBanne
       });
     }
 
-    // ── TOGGLE SHORTLET ROOMS SECTION ON CATEGORY CHANGE ────────────
+    // ── SYNC PRICE PERIOD WHEN CATEGORY CHANGES ON NEW PROPERTY ─────
     var catSel = document.getElementById('categorySelect');
+    var periodSel = document.getElementById('pricePeriodSelect');
     var roomsSection = document.getElementById('shortletRoomsSection');
     var jumpLink = document.getElementById('jumpToRoomsLink');
     function syncCategoryUI() {
-      var isSL = catSel && catSel.value === 'short-let';
-      if (roomsSection) roomsSection.classList.toggle('hidden', !isSL);
-      if (jumpLink) jumpLink.classList.toggle('hidden', !isSL);
+      if (roomsSection) roomsSection.classList.remove('hidden');
+      if (jumpLink) jumpLink.classList.remove('hidden');
+      if (!IS_EDIT && catSel && periodSel) {
+        if (catSel.value === 'short-let' && periodSel.value === 'outright') periodSel.value = 'night';
+        else if (catSel.value === 'rent' && periodSel.value === 'outright') periodSel.value = 'year';
+      }
     }
     if (catSel) catSel.addEventListener('change', syncCategoryUI);
+    syncCategoryUI();
 
     // ── PROPERTY IMAGE MANAGER ──────────────────────────────────────
     var allImages = [];
@@ -12658,9 +12681,22 @@ function adminPropertyFormPage(property: any, videos: any[] = [], showSavedBanne
     }
 
     // ── SHORTLET ROOMS & UNITS MANAGER ──────────────────────────────
+    var ROOMS_DRAFT_KEY = IS_EDIT ? null : 'draft_rooms_new';
     var roomsList = ${roomsJson};
+    if (!IS_EDIT && (!roomsList || !roomsList.length) && ROOMS_DRAFT_KEY) {
+      try {
+        var savedDraftRooms = sessionStorage.getItem(ROOMS_DRAFT_KEY);
+        if (savedDraftRooms) {
+          var parsedDraft = JSON.parse(savedDraftRooms);
+          if (Array.isArray(parsedDraft) && parsedDraft.length) {
+            roomsList = parsedDraft;
+          }
+        }
+      } catch(_) {}
+    }
     var activeRoomImages = [];
     var roomReplaceTargetIdx = -1;
+    var roomEditorDirty = false;
 
     function normalizeRoom(r) {
       var imgs = Array.isArray(r.images) ? r.images : (function() { try { return JSON.parse(r.images || '[]'); } catch(_) { return []; } })();
@@ -12675,20 +12711,31 @@ function adminPropertyFormPage(property: any, videos: any[] = [], showSavedBanne
         bedrooms: Number(r.bedrooms) || 1,
         bathrooms: Number(r.bathrooms) || 1,
         amenities: amens,
-        images: imgs,
+        images: imgs.filter(function(u) { return u && !String(u).startsWith('blob:'); }),
         is_available: r.is_available === 0 ? 0 : 1,
         sort_order: Number(r.sort_order) || 0
       };
     }
 
+    function syncPendingRoomsInput() {
+      if (IS_EDIT) return;
+      var pendingRoomsEl = document.getElementById('pendingRoomsJson');
+      var cleanList = (roomsList || []).map(normalizeRoom);
+      if (pendingRoomsEl) pendingRoomsEl.value = JSON.stringify(cleanList);
+      if (ROOMS_DRAFT_KEY) {
+        try { sessionStorage.setItem(ROOMS_DRAFT_KEY, JSON.stringify(cleanList)); } catch(_) {}
+      }
+    }
+
     function renderRoomsList() {
       var badge = document.getElementById('roomsCountBadge');
       var grid = document.getElementById('roomsListGrid');
+      syncPendingRoomsInput();
       if (badge) badge.textContent = roomsList.length + ' room' + (roomsList.length !== 1 ? 's' : '');
       if (!grid) return;
       grid.innerHTML = '';
       if (!roomsList.length) {
-        grid.innerHTML = '<div class="col-span-full rounded-xl border border-dashed border-slate-200 p-6 text-center text-sm text-slate-400">No rooms added yet. Click <strong>+ Add Room / Suite</strong> above to add shortlet rooms with separate photos and rates.</div>';
+        grid.innerHTML = '<div class="col-span-full rounded-xl border border-dashed border-slate-200 p-6 text-center text-sm text-slate-400">No rooms added yet. Click <strong>+ Add Room / Suite</strong> above to add rooms with separate photos and nightly rates.</div>';
         return;
       }
       roomsList.forEach(function(rm) {
@@ -12705,7 +12752,7 @@ function adminPropertyFormPage(property: any, videos: any[] = [], showSavedBanne
         card.innerHTML =
           '<div class="relative h-36 bg-slate-100">' +
             (cover ? '<img src="' + cover.replace(/"/g, '&quot;') + '" class="w-full h-full object-cover" />' : '<div class="w-full h-full flex items-center justify-center text-slate-300"><i class="fas fa-bed text-3xl"></i></div>') +
-            '<span class="absolute top-2 left-2 text-[10px] font-bold px-2 py-0.5 rounded bg-slate-900/80 text-white"></span>' +
+            '<span class="rm-type absolute top-2 left-2 text-[10px] font-bold px-2 py-0.5 rounded bg-slate-900/80 text-white"></span>' +
             '<span class="absolute top-2 right-2 text-[10px] font-bold px-2 py-0.5 rounded ' + (rm.is_available ? 'bg-emerald-600 text-white' : 'bg-slate-500 text-white') + '">' + (rm.is_available ? 'Available' : 'Unavailable') + '</span>' +
             '<span class="absolute bottom-2 right-2 text-[10px] font-semibold px-2 py-0.5 rounded bg-black/65 text-white"><i class="fas fa-camera mr-1"></i>' + imgs.length + '</span>' +
           '</div>' +
@@ -12719,12 +12766,18 @@ function adminPropertyFormPage(property: any, videos: any[] = [], showSavedBanne
               stripHtml +
             '</div>' +
             '<div class="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">' +
-              '<button type="button" onclick="openEditRoom(\\'' + String(rm.id).replace(/'/g, '') + '\\')" class="px-3 py-1 rounded-lg text-xs font-semibold bg-slate-100 text-slate-700 hover:bg-slate-200"><i class="fas fa-edit mr-1"></i>Edit &amp; Photos</button>' +
-              '<button type="button" onclick="deleteRoomRecord(\\'' + String(rm.id).replace(/'/g, '') + '\\', this)" class="px-3 py-1 rounded-lg text-xs font-semibold bg-red-50 text-red-600 hover:bg-red-100"><i class="fas fa-trash-alt mr-1"></i>Delete</button>' +
+              '<button type="button" class="rm-edit-btn px-3 py-1 rounded-lg text-xs font-semibold bg-slate-100 text-slate-700 hover:bg-slate-200 cursor-pointer"><i class="fas fa-edit mr-1"></i>Edit &amp; Photos</button>' +
+              '<button type="button" class="rm-del-btn px-3 py-1 rounded-lg text-xs font-semibold bg-red-50 text-red-600 hover:bg-red-100 cursor-pointer"><i class="fas fa-trash-alt mr-1"></i>Delete</button>' +
             '</div>' +
           '</div>';
-        card.querySelector('.bg-slate-900\\/80').textContent = rm.room_type || 'Room';
-        card.querySelector('.rm-title').textContent = rm.room_name || 'Untitled Room';
+        var typeEl = card.querySelector('.rm-type');
+        if (typeEl) typeEl.textContent = rm.room_type || 'Room';
+        var titleEl = card.querySelector('.rm-title');
+        if (titleEl) titleEl.textContent = rm.room_name || 'Untitled Room';
+        var editBtn = card.querySelector('.rm-edit-btn');
+        if (editBtn) editBtn.addEventListener('click', function() { window.openEditRoom(rm.id); });
+        var delBtn = card.querySelector('.rm-del-btn');
+        if (delBtn) delBtn.addEventListener('click', function() { window.deleteRoomRecord(rm.id, delBtn); });
         grid.appendChild(card);
       });
     }
@@ -12751,19 +12804,43 @@ function adminPropertyFormPage(property: any, videos: any[] = [], showSavedBanne
           '</div>' +
           '<div class="img-card-bar">' +
             '<div class="flex items-center gap-1">' +
-              '<button type="button" class="tb tb-replace" onclick="triggerReplaceRoomImg(' + i + ')" title="Replace photo"><i class="fas fa-sync-alt"></i></button>' +
-              (i > 0 ? '<button type="button" class="tb tb-star" onclick="setRoomImgFirst(' + i + ')" title="Set cover"><i class="fas fa-star"></i></button>' : '') +
+              '<button type="button" class="tb tb-replace rm-img-replace" title="Replace photo"><i class="fas fa-sync-alt"></i></button>' +
+              (i > 0 ? '<button type="button" class="tb tb-star rm-img-star" title="Set cover"><i class="fas fa-star"></i></button>' : '') +
             '</div>' +
-            '<button type="button" class="tb tb-del" onclick="removeRoomImg(' + i + ')" title="Remove photo"><i class="fas fa-trash-alt"></i></button>' +
+            '<div class="flex items-center gap-1">' +
+              (i > 0 ? '<button type="button" class="tb rm-img-left" title="Move left"><i class="fas fa-chevron-left"></i></button>' : '') +
+              (i < activeRoomImages.length - 1 ? '<button type="button" class="tb rm-img-right" title="Move right"><i class="fas fa-chevron-right"></i></button>' : '') +
+              '<button type="button" class="tb tb-del rm-img-del" title="Remove photo"><i class="fas fa-trash-alt"></i></button>' +
+            '</div>' +
           '</div>';
+        var repBtn = card.querySelector('.rm-img-replace');
+        if (repBtn) repBtn.addEventListener('click', function() { window.triggerReplaceRoomImg(i); });
+        var starBtn = card.querySelector('.rm-img-star');
+        if (starBtn) starBtn.addEventListener('click', function() { window.setRoomImgFirst(i); });
+        var leftBtn = card.querySelector('.rm-img-left');
+        if (leftBtn) leftBtn.addEventListener('click', function() { window.moveRoomImg(i, -1); });
+        var rightBtn = card.querySelector('.rm-img-right');
+        if (rightBtn) rightBtn.addEventListener('click', function() { window.moveRoomImg(i, 1); });
+        var delImgBtn = card.querySelector('.rm-img-del');
+        if (delImgBtn) delImgBtn.addEventListener('click', function() { window.removeRoomImg(i); });
         grid.appendChild(card);
       });
     }
 
     async function syncRoomImagesToServer(toastText) {
+      roomEditorDirty = true;
       var editId = (document.getElementById('rmEditId')?.value || '').trim();
-      if (!IS_EDIT || !PROP_ID || !editId || String(editId).startsWith('tmp_')) return;
       var urls = activeRoomImages.filter(function(i) { return !i.uploading && i.url && !i.url.startsWith('blob:'); }).map(function(i) { return i.url; });
+      if (!IS_EDIT || !PROP_ID || !editId || String(editId).startsWith('tmp_')) {
+        if (editId && String(editId).startsWith('tmp_')) {
+          roomsList = roomsList.map(function(r) {
+            return String(r.id) === String(editId) ? Object.assign({}, r, { images: urls }) : r;
+          });
+          renderRoomsList();
+        }
+        if (toastText) showToast(toastText, 'ok');
+        return;
+      }
       try {
         var res = await fetch('/api/rooms/' + editId + '/images/sync', {
           method: 'POST',
@@ -12795,6 +12872,15 @@ function adminPropertyFormPage(property: any, videos: any[] = [], showSavedBanne
       renderRoomImgGrid();
       await syncRoomImagesToServer('Room cover photo updated.');
     };
+    window.moveRoomImg = async function(idx, delta) {
+      var target = idx + delta;
+      if (target < 0 || target >= activeRoomImages.length) return;
+      var tmp = activeRoomImages[idx];
+      activeRoomImages[idx] = activeRoomImages[target];
+      activeRoomImages[target] = tmp;
+      renderRoomImgGrid();
+      await syncRoomImagesToServer('Room photo order updated.');
+    };
     window.removeRoomImg = async function(idx) {
       activeRoomImages.splice(idx, 1);
       renderRoomImgGrid();
@@ -12810,7 +12896,7 @@ function adminPropertyFormPage(property: any, videos: any[] = [], showSavedBanne
       });
       ta.value = '';
       renderRoomImgGrid();
-      await syncRoomImagesToServer('Room image URL(s) added & synced.');
+      await syncRoomImagesToServer('Room image URL(s) added.');
     };
 
     async function uploadRoomImageFile(file, replaceIdx) {
@@ -12851,6 +12937,7 @@ function adminPropertyFormPage(property: any, videos: any[] = [], showSavedBanne
             showStatus(st, fl, mg, 100, 'Room photo saved to database ✓');
             showToast('Room photo saved to database!', 'ok');
           } else {
+            await syncRoomImagesToServer();
             showStatus(st, fl, mg, 100, 'Room photo uploaded to DB ✓ — click Save Room.');
             showToast('Room photo uploaded to DB! Click Save Room to attach it.', 'ok');
           }
@@ -12885,15 +12972,21 @@ function adminPropertyFormPage(property: any, videos: any[] = [], showSavedBanne
       document.getElementById('rmDesc').value = rm ? (rm.description || '') : '';
       document.getElementById('rmAmenities').value = rm && Array.isArray(rm.amenities) ? rm.amenities.join('\\n') : '';
       document.getElementById('rmAvailable').checked = rm ? !!rm.is_available : true;
+      var rmUrlTa = document.getElementById('rmUrlPasteArea');
+      if (rmUrlTa) rmUrlTa.value = '';
       activeRoomImages = (rm && Array.isArray(rm.images) ? rm.images : []).map(function(u) { return { url: u }; });
+      roomEditorDirty = false;
       renderRoomImgGrid();
       panel.classList.remove('hidden');
       panel.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      var nameEl = document.getElementById('rmName');
+      if (nameEl && !rm) { try { nameEl.focus({ preventScroll: true }); } catch(_) {} }
     }
 
     window.closeRoomEditor = function() {
       var panel = document.getElementById('roomEditorPanel');
       if (panel) panel.classList.add('hidden');
+      roomEditorDirty = false;
     };
 
     window.openEditRoom = function(roomId) {
@@ -12901,26 +12994,36 @@ function adminPropertyFormPage(property: any, videos: any[] = [], showSavedBanne
       if (rm) openRoomEditor(rm);
     };
 
-    window.saveRoomRecord = async function() {
-      var roomName = (document.getElementById('rmName').value || '').trim();
-      if (!roomName) { showToast('Room name is required.', 'warn'); return; }
-      var editId = (document.getElementById('rmEditId').value || '').trim();
+    function buildRoomPayloadFromEditor() {
+      var roomName = (document.getElementById('rmName')?.value || '').trim();
       var cleanImages = activeRoomImages.filter(function(i) { return !i.uploading && i.url && !i.url.startsWith('blob:'); }).map(function(i) { return i.url; });
-      var payload = {
+      return {
         room_name: roomName,
-        room_type: document.getElementById('rmType').value || 'Room',
-        description: (document.getElementById('rmDesc').value || '').trim(),
-        price_per_night: parseFloat(document.getElementById('rmPrice').value || '0') || 0,
-        max_guests: parseInt(document.getElementById('rmGuests').value || '2') || 2,
-        bedrooms: parseInt(document.getElementById('rmBeds').value || '1') || 1,
-        bathrooms: parseInt(document.getElementById('rmBaths').value || '1') || 1,
-        amenities: (document.getElementById('rmAmenities').value || '').split('\\n').map(function(s) { return s.trim(); }).filter(Boolean),
+        room_type: document.getElementById('rmType')?.value || 'Room',
+        description: (document.getElementById('rmDesc')?.value || '').trim(),
+        price_per_night: parseFloat(document.getElementById('rmPrice')?.value || '0') || 0,
+        max_guests: parseInt(document.getElementById('rmGuests')?.value || '2') || 2,
+        bedrooms: parseInt(document.getElementById('rmBeds')?.value || '1') || 1,
+        bathrooms: parseInt(document.getElementById('rmBaths')?.value || '1') || 1,
+        amenities: (document.getElementById('rmAmenities')?.value || '').split('\\n').map(function(s) { return s.trim(); }).filter(Boolean),
         images: cleanImages,
-        is_available: document.getElementById('rmAvailable').checked ? 1 : 0,
+        is_available: document.getElementById('rmAvailable')?.checked ? 1 : 0,
         sort_order: roomsList.length
       };
+    }
+
+    ['rmName', 'rmType', 'rmPrice', 'rmGuests', 'rmBeds', 'rmBaths', 'rmDesc', 'rmAmenities', 'rmAvailable'].forEach(function(eid) {
+      var el = document.getElementById(eid);
+      if (el) el.addEventListener('input', function() { roomEditorDirty = true; });
+      if (el) el.addEventListener('change', function() { roomEditorDirty = true; });
+    });
+
+    window.saveRoomRecord = async function() {
+      var payload = buildRoomPayloadFromEditor();
+      if (!payload.room_name) { showToast('Room name is required.', 'warn'); document.getElementById('rmName')?.focus(); return; }
+      var editId = (document.getElementById('rmEditId').value || '').trim();
       if (!IS_EDIT || !PROP_ID) {
-        var queued = normalizeRoom(Object.assign({}, payload, { id: editId || ('tmp_' + Date.now()) }));
+        var queued = normalizeRoom(Object.assign({}, payload, { id: editId || ('tmp_' + Date.now() + '_' + Math.floor(Math.random() * 1000)) }));
         if (editId) {
           roomsList = roomsList.map(function(r) { return String(r.id) === String(editId) ? queued : r; });
         } else {
@@ -12928,7 +13031,7 @@ function adminPropertyFormPage(property: any, videos: any[] = [], showSavedBanne
         }
         renderRoomsList();
         window.closeRoomEditor();
-        showToast('Room queued! Click Save Property to publish.', 'ok');
+        showToast(editId ? 'Queued room updated! Click Save Property to publish.' : 'Room queued! Click Save Property to publish.', 'ok');
         return;
       }
       var btn = document.getElementById('saveRoomBtn');
@@ -13133,16 +13236,43 @@ function adminPropertyFormPage(property: any, videos: any[] = [], showSavedBanne
         resetSubmitBtn();
         return false;
       }
+      var rmPanel = document.getElementById('roomEditorPanel');
+      if (rmPanel && !rmPanel.classList.contains('hidden')) {
+        var draftPayload = buildRoomPayloadFromEditor();
+        var hasDraftContent = Boolean(draftPayload.room_name || draftPayload.price_per_night > 0 || draftPayload.description || (draftPayload.images && draftPayload.images.length));
+        if (!IS_EDIT) {
+          if (draftPayload.room_name) {
+            var draftEditId = (document.getElementById('rmEditId')?.value || '').trim();
+            var committed = normalizeRoom(Object.assign({}, draftPayload, { id: draftEditId || ('tmp_' + Date.now() + '_' + Math.floor(Math.random() * 1000)) }));
+            if (draftEditId) {
+              roomsList = roomsList.map(function(r) { return String(r.id) === String(draftEditId) ? committed : r; });
+            } else {
+              roomsList.push(committed);
+            }
+            window.closeRoomEditor();
+          } else if (hasDraftContent) {
+            showToast('Please enter a Room / Suite Name or click Cancel in the Room Editor before saving.', 'warn');
+            document.getElementById('rmName')?.focus();
+            resetSubmitBtn();
+            return false;
+          }
+        } else if (roomEditorDirty && hasDraftContent) {
+          showToast('Please click "Save Room" or "Cancel" in the open Room Editor before updating the property.', 'warn');
+          rmPanel.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+          resetSubmitBtn();
+          return false;
+        }
+      }
       syncImgRaw();
       document.getElementById('pendingVideoIds').value = pendingVidIds.join(',');
-      var pendingRoomsEl = document.getElementById('pendingRoomsJson');
-      if (pendingRoomsEl && !IS_EDIT) {
-        pendingRoomsEl.value = JSON.stringify(roomsList || []);
-      }
+      syncPendingRoomsInput();
       var btn = document.getElementById('submitBtn');
       if (btn) { btn.disabled = true; btn.innerHTML = '<i class="fas fa-spinner fa-spin mr-1"></i> Saving…'; }
       if (!IS_EDIT && DRAFT_KEY) {
         try { sessionStorage.removeItem(DRAFT_KEY); } catch(_) {}
+      }
+      if (!IS_EDIT && ROOMS_DRAFT_KEY) {
+        try { sessionStorage.removeItem(ROOMS_DRAFT_KEY); } catch(_) {}
       }
       return true;
     };
