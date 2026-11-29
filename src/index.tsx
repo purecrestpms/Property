@@ -82,6 +82,18 @@ app.get('/', async (c) => {
           const roomRows = (rms.results || []) as any[]
           prop.rooms_count = roomRows.length
           prop.rooms_preview = roomRows.slice(0, 4)
+          const collectedRoomImgs: string[] = []
+          for (const rm of roomRows) {
+            try {
+              const rImgs = Array.isArray(rm.images) ? rm.images : JSON.parse(rm.images || '[]')
+              for (const u of rImgs) {
+                if (typeof u === 'string' && u.trim() && !collectedRoomImgs.includes(u.trim())) {
+                  collectedRoomImgs.push(u.trim())
+                }
+              }
+            } catch (_) {}
+          }
+          prop.all_room_images = collectedRoomImgs
           if (roomRows.length > 0) {
             const prices = roomRows.map((r: any) => Number(r.price_per_night || 0)).filter((n: number) => n > 0)
             if (prices.length > 0) prop.min_room_price = Math.min(...prices)
@@ -3292,6 +3304,7 @@ function propertyCard(prop: any): string {
           <span class="text-[11px] font-bold uppercase tracking-wider px-2.5 py-1 rounded bg-[#051C12]/90 text-white backdrop-blur-sm">${escHtml(catLabel)}</span>
           ${prop.is_featured ? '<span class="text-[11px] font-bold uppercase tracking-wider px-2.5 py-1 rounded bg-[#C9A84C] text-[#051C12]">Featured</span>' : ''}
         </div>
+        ${imgs.length > 1 ? `<div class="absolute top-3 right-3"><span class="text-[11px] font-semibold px-2 py-1 rounded bg-[#051C12]/80 text-white backdrop-blur-sm inline-flex items-center gap-1.5 tabular-nums"><i class="fas fa-images text-[#C9A84C]"></i> ${imgs.length}</span></div>` : ''}
         ${prop.rooms_count && Number(prop.rooms_count) > 0 ? `<div class="absolute bottom-2.5 left-3 text-[11px] font-semibold text-white/95 flex items-center gap-1.5"><i class="fas fa-bed text-[#C9A84C]"></i> ${prop.rooms_count} Suite Options</div>` : ''}
       </div>
       <div class="p-4 flex-1 flex flex-col">
@@ -3833,6 +3846,20 @@ function homePage(featured: any[], recent: any[], settings: Record<string, strin
   const richgateImgs = richgateProp ? getImages(richgateProp) : []
   const richgateHeroThumb = richgateImgs[0] || '/assets/aistudio/file_000000003fc881f4b5e66b7352a17edc_c7ca46a2.png'
   const richgateRoomsPreview: any[] = Array.isArray(richgateProp?.rooms_preview) ? richgateProp.rooms_preview : []
+  const richgateSlideImgs = (() => {
+    const raw: string[] = [...richgateImgs]
+    if (Array.isArray(richgateProp?.all_room_images)) {
+      raw.push(...richgateProp.all_room_images)
+    }
+    for (const rm of richgateRoomsPreview) {
+      try {
+        const rImgs = Array.isArray(rm.images) ? rm.images : JSON.parse(rm.images || '[]')
+        raw.push(...rImgs)
+      } catch (_) {}
+    }
+    const deduped = Array.from(new Set(raw.map((u) => String(u || '').trim()).filter(Boolean)))
+    return deduped.length > 0 ? deduped : [richgateHeroThumb]
+  })()
   const richgateStartPrice = richgateProp?.min_room_price || richgateProp?.price_per_night || 55000
   const otherFeatured = richgateProp
     ? featured.filter((p: any) => p.id !== richgateProp.id && p.listing_id !== richgateProp.listing_id)
@@ -3966,21 +3993,52 @@ function homePage(featured: any[], recent: any[], settings: Record<string, strin
       <!-- RICHGATE APARTMENTS ENUGU — FEATURED SHORTLET SPOTLIGHT -->
       <div data-cat="short-let" class="prop-card-item mb-8 bg-white rounded-2xl border border-[#dfd9cc] overflow-hidden shadow-md">
         <div class="grid grid-cols-1 lg:grid-cols-12">
-          <!-- Left Photo & Tag -->
-          <div class="lg:col-span-6 relative min-h-[300px] lg:min-h-[380px] bg-[#051C12] overflow-hidden">
-            <img src="${escHtml(richgateHeroThumb)}" alt="${escHtml(richgateProp.title)}" class="w-full h-full object-cover" />
-            <div style="position:absolute; inset:0; background:linear-gradient(to top, rgba(5,28,18,0.86) 0%, rgba(5,28,18,0.18) 50%, transparent 100%);"></div>
-            <div style="position:absolute; top:16px; left:16px; display:flex; gap:8px; flex-wrap:wrap;">
-              <span style="background:var(--gold); color:#051C12; font-family:'Plus Jakarta Sans',sans-serif; font-size:0.68rem; font-weight:700; letter-spacing:0.08em; text-transform:uppercase; padding:5px 11px; border-radius:4px;">Featured Shortlet</span>
-              <span style="background:rgba(5,28,18,0.88); color:#fff; font-family:'Plus Jakarta Sans',sans-serif; font-size:0.68rem; font-weight:600; padding:5px 11px; border-radius:4px;">${escHtml((richgateProp.area || 'Thinkers Corner') + ' · ' + (richgateProp.city || 'Enugu'))}</span>
+          <!-- Left Interactive Image Slideshow & Tag -->
+          <div id="richgateHeroSlider" class="lg:col-span-6 relative min-h-[320px] lg:min-h-[420px] bg-[#051C12] overflow-hidden select-none group">
+            <a href="/property/${escHtml(richgateProp.listing_id)}" aria-label="View ${escHtml(richgateProp.title)} gallery" class="block w-full h-full min-h-[320px] lg:min-h-[420px] relative" style="text-decoration:none;">
+              ${richgateSlideImgs.map((imgUrl: string, idx: number) => `
+              <img
+                src="${escHtml(imgUrl)}"
+                alt="${escHtml(richgateProp.title)} — View ${idx + 1}"
+                data-richgate-slide="${idx}"
+                class="richgate-slide-img absolute inset-0 w-full h-full object-cover"
+                style="opacity:${idx === 0 ? '1' : '0'}; transition:opacity 0.55s ease, transform 6s ease; pointer-events:none; z-index:${idx === 0 ? '1' : '0'};"
+                ${idx > 1 ? 'loading="lazy"' : ''}
+              />`).join('')}
+            </a>
+            <div style="position:absolute; inset:0; background:linear-gradient(to top, rgba(5,28,18,0.88) 0%, rgba(5,28,18,0.2) 48%, rgba(5,28,18,0.12) 100%); pointer-events:none; z-index:2;"></div>
+
+            <div style="position:absolute; top:16px; left:16px; right:16px; display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap; pointer-events:none; z-index:3;">
+              <div style="display:flex; gap:8px; flex-wrap:wrap;">
+                <span style="background:var(--gold); color:#051C12; font-family:'Plus Jakarta Sans',sans-serif; font-size:0.68rem; font-weight:700; letter-spacing:0.08em; text-transform:uppercase; padding:5px 11px; border-radius:4px;">Featured Shortlet</span>
+                <span style="background:rgba(5,28,18,0.88); color:#fff; font-family:'Plus Jakarta Sans',sans-serif; font-size:0.68rem; font-weight:600; padding:5px 11px; border-radius:4px;">${escHtml((richgateProp.area || 'Thinkers Corner') + ' · ' + (richgateProp.city || 'Enugu'))}</span>
+              </div>
+              ${richgateSlideImgs.length > 1 ? `
+              <span id="richgateSlideCounter" style="background:rgba(5,28,18,0.86); border:1px solid rgba(255,255,255,0.18); color:#fff; font-family:'Plus Jakarta Sans',sans-serif; font-size:0.68rem; font-weight:700; padding:4px 10px; border-radius:4px;" class="tabular-nums">1 / ${richgateSlideImgs.length}</span>` : ''}
             </div>
-            <div style="position:absolute; bottom:18px; left:20px; right:20px; color:#fff;">
-              <p style="font-family:'Plus Jakarta Sans',sans-serif; font-size:0.75rem; color:rgba(255,255,255,0.8); margin:0 0 4px;">
-                24/7 Power &amp; Solar · Starlink Fibre WiFi · VIP Concierge · Daily Housekeeping
-              </p>
-              <p style="font-family:'DM Serif Display',serif; font-size:1.55rem; margin:0;" class="tabular-nums">
-                From ₦${Number(richgateStartPrice).toLocaleString('en-NG')} <span style="font-family:'Plus Jakarta Sans',sans-serif; font-size:0.85rem; font-weight:400; color:rgba(255,255,255,0.75);">/ night</span>
-              </p>
+
+            ${richgateSlideImgs.length > 1 ? `
+            <button type="button" onclick="prevRichgateSlide(event)" aria-label="Previous Richgate photo" style="position:absolute; left:14px; top:50%; transform:translateY(-50%); z-index:4; width:38px; height:38px; border-radius:8px; background:rgba(5,28,18,0.78); border:1px solid rgba(255,255,255,0.22); color:#fff; display:flex; align-items:center; justify-content:center; cursor:pointer; transition:background 0.2s, border-color 0.2s;" onmouseover="this.style.background='#C9A84C'; this.style.color='#051C12'; this.style.borderColor='#C9A84C';" onmouseout="this.style.background='rgba(5,28,18,0.78)'; this.style.color='#fff'; this.style.borderColor='rgba(255,255,255,0.22)';">
+              <i class="fas fa-chevron-left text-xs"></i>
+            </button>
+            <button type="button" onclick="nextRichgateSlide(event)" aria-label="Next Richgate photo" style="position:absolute; right:14px; top:50%; transform:translateY(-50%); z-index:4; width:38px; height:38px; border-radius:8px; background:rgba(5,28,18,0.78); border:1px solid rgba(255,255,255,0.22); color:#fff; display:flex; align-items:center; justify-content:center; cursor:pointer; transition:background 0.2s, border-color 0.2s;" onmouseover="this.style.background='#C9A84C'; this.style.color='#051C12'; this.style.borderColor='#C9A84C';" onmouseout="this.style.background='rgba(5,28,18,0.78)'; this.style.color='#fff'; this.style.borderColor='rgba(255,255,255,0.22)';">
+              <i class="fas fa-chevron-right text-xs"></i>
+            </button>` : ''}
+
+            <div style="position:absolute; bottom:16px; left:20px; right:20px; color:#fff; z-index:4; display:flex; align-items:flex-end; justify-content:space-between; gap:12px; flex-wrap:wrap; pointer-events:none;">
+              <div>
+                <p style="font-family:'Plus Jakarta Sans',sans-serif; font-size:0.75rem; color:rgba(255,255,255,0.84); margin:0 0 4px;">
+                  24/7 Power &amp; Solar · Starlink Fibre WiFi · VIP Concierge · Daily Housekeeping
+                </p>
+                <p style="font-family:'DM Serif Display',serif; font-size:1.55rem; margin:0;" class="tabular-nums">
+                  From ₦${Number(richgateStartPrice).toLocaleString('en-NG')} <span style="font-family:'Plus Jakarta Sans',sans-serif; font-size:0.85rem; font-weight:400; color:rgba(255,255,255,0.75);">/ night</span>
+                </p>
+              </div>
+              ${richgateSlideImgs.length > 1 ? `
+              <div style="display:flex; align-items:center; gap:6px; pointer-events:auto; padding-bottom:4px;" role="tablist" aria-label="Richgate photo slides">
+                ${richgateSlideImgs.map((_: string, idx: number) => `
+                <button type="button" onclick="goRichgateSlide(${idx}, event)" data-richgate-dot="${idx}" aria-label="Show slide ${idx + 1}" style="height:6px; width:${idx === 0 ? '20px' : '7px'}; border-radius:4px; border:none; padding:0; cursor:pointer; background:${idx === 0 ? '#C9A84C' : 'rgba(255,255,255,0.45)'}; transition:all 0.25s ease;"></button>`).join('')}
+              </div>` : ''}
             </div>
           </div>
 
@@ -4047,7 +4105,7 @@ function homePage(featured: any[], recent: any[], settings: Record<string, strin
 
       ${otherFeatured.length > 0 ? `
       <div id="homeFeaturedGrid" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
-        ${otherFeatured.slice(0, 3).map(propertyCard).join('')}
+        ${otherFeatured.slice(0, 6).map(propertyCard).join('')}
       </div>` : ''}
     </div>
   </section>
@@ -4064,84 +4122,131 @@ function homePage(featured: any[], recent: any[], settings: Record<string, strin
         card.style.display = (cat === 'all' || c === cat) ? '' : 'none';
       });
     };
+    (function() {
+      var slides = document.querySelectorAll('#richgateHeroSlider .richgate-slide-img');
+      if (!slides || slides.length <= 1) return;
+      var dots = document.querySelectorAll('#richgateHeroSlider [data-richgate-dot]');
+      var counter = document.getElementById('richgateSlideCounter');
+      var slider = document.getElementById('richgateHeroSlider');
+      var currentIdx = 0;
+      var total = slides.length;
+      var timer = null;
+      var touchStartX = 0;
+
+      function renderSlide(idx) {
+        currentIdx = (idx + total) % total;
+        for (var i = 0; i < total; i++) {
+          var isActive = (i === currentIdx);
+          slides[i].style.opacity = isActive ? '1' : '0';
+          slides[i].style.zIndex = isActive ? '1' : '0';
+          if (dots[i]) {
+            dots[i].style.width = isActive ? '20px' : '7px';
+            dots[i].style.background = isActive ? '#C9A84C' : 'rgba(255,255,255,0.45)';
+          }
+        }
+        if (counter) counter.textContent = (currentIdx + 1) + ' / ' + total;
+      }
+
+      function startAuto() {
+        stopAuto();
+        timer = setInterval(function() { renderSlide(currentIdx + 1); }, 4500);
+      }
+      function stopAuto() {
+        if (timer) { clearInterval(timer); timer = null; }
+      }
+
+      window.goRichgateSlide = function(idx, ev) {
+        if (ev) { ev.preventDefault(); ev.stopPropagation(); }
+        renderSlide(idx);
+        startAuto();
+      };
+      window.nextRichgateSlide = function(ev) {
+        if (ev) { ev.preventDefault(); ev.stopPropagation(); }
+        renderSlide(currentIdx + 1);
+        startAuto();
+      };
+      window.prevRichgateSlide = function(ev) {
+        if (ev) { ev.preventDefault(); ev.stopPropagation(); }
+        renderSlide(currentIdx - 1);
+        startAuto();
+      };
+
+      if (slider) {
+        slider.addEventListener('mouseenter', stopAuto);
+        slider.addEventListener('mouseleave', startAuto);
+        slider.addEventListener('focusin', stopAuto);
+        slider.addEventListener('focusout', startAuto);
+        slider.addEventListener('touchstart', function(e) {
+          touchStartX = (e.touches && e.touches[0]) ? e.touches[0].clientX : 0;
+        }, { passive: true });
+        slider.addEventListener('touchend', function(e) {
+          var endX = (e.changedTouches && e.changedTouches[0]) ? e.changedTouches[0].clientX : 0;
+          var diff = touchStartX - endX;
+          if (Math.abs(diff) > 36) {
+            renderSlide(diff > 0 ? currentIdx + 1 : currentIdx - 1);
+            startAuto();
+          }
+        }, { passive: true });
+      }
+      startAuto();
+    })();
   </script>
 
-  <!-- WHAT WE DO: REARRANGED 2x2 ALL-WHITE SERVICES CARDS -->
-  <section class="services-section-pad" style="background:#F5F4EF; padding:88px 0 84px; border-top:1px solid #e8e4da; border-bottom:1px solid #e8e4da;">
-    <div class="max-w-6xl mx-auto px-6">
-      <div class="text-center max-w-3xl mx-auto mb-14">
-        <p style="font-family:'Plus Jakarta Sans',sans-serif; font-size:0.72rem; font-weight:700; letter-spacing:0.18em; text-transform:uppercase; color:var(--gold-dark); margin:0 0 12px;">Our Core Services</p>
-        <h2 style="font-family:'DM Serif Display',serif; font-size:clamp(2.05rem,4vw,3.15rem); line-height:1.1; color:var(--forest); font-weight:400; margin:0 auto; text-wrap:balance;">${formatMultiline(settings.whatwedo_title, 'Integrated Solutions.\nEndless Possibilities.')}</h2>
-        <div style="width:52px; height:2px; background:var(--gold); margin:18px auto 20px;"></div>
-        <p style="font-family:'Plus Jakarta Sans',sans-serif; font-size:0.98rem; line-height:1.82; color:#4b5563; max-width:650px; margin:0 auto; text-wrap:pretty;">${escHtml(settings.whatwedo_body || 'Purecrest is a dynamic company providing end-to-end solutions in hospitality and real estate. From premium hospitality management to property development and investment advisory, we create spaces and experiences that stand the test of time.')}</p>
-      </div>
-
-      <!-- Rearranged Balanced 2x2 All-White Cards Grid -->
-      <div class="grid grid-cols-1 md:grid-cols-2 gap-6 items-stretch">
-        ${[
-          {
-            href: '/hospitality',
-            accent: 'var(--gold)',
-            iconBg: '#FAF7EE',
-            iconColor: 'var(--gold-dark)',
-            icon: 'fa-hotel',
-            kicker: 'Hotels · Serviced Apartments · Shortlets',
-            title: settings.service_card_1_title || 'Purecrest Hospitality',
-            desc: settings.service_card_1_desc || 'Hotel management, serviced apartments, and short-let operations delivering exceptional guest experiences and maximum owner returns.',
-            cta: 'Learn More',
-          },
-          {
-            href: '/property',
-            accent: 'var(--navy)',
-            iconBg: '#F4F6F9',
-            iconColor: 'var(--navy)',
-            icon: 'fa-building',
-            kicker: 'Sales · Leasing · Advisory',
-            title: settings.service_card_2_title || 'Purecrest Property',
-            desc: settings.service_card_2_desc || 'Real estate development, property sales, leasing, and investment advisory creating lasting value across Nigeria.',
-            cta: 'Browse Properties',
-          },
-          {
-            href: '/virtual-support',
-            accent: 'var(--gold)',
-            iconBg: '#FAF7EE',
-            iconColor: 'var(--gold-dark)',
-            icon: 'fa-headset',
-            kicker: 'Remote Guest Desk · 24/7 Reservations',
-            title: settings.service_card_4_title || 'Hospitality Virtual Support',
-            desc: settings.service_card_4_desc || 'Professional remote management for your hospitality business — 24/7 guest support, reservations, revenue management, and operations coordination.',
-            cta: 'Explore Support',
-          },
-          {
-            href: '/technology',
-            accent: 'var(--forest)',
-            iconBg: '#F2F6F4',
-            iconColor: 'var(--forest)',
-            icon: 'fa-laptop-code',
-            kicker: 'Booking Engines · Hotel PMS · Web Systems',
-            title: settings.service_card_3_title || 'Pure Crest Technology',
-            desc: settings.service_card_3_desc || 'Web development, booking systems, and hospitality software powering modern hospitality and property businesses.',
-            cta: 'View Tech Solutions',
-          },
-        ].map((card) => `
-        <a href="${card.href}" class="service-card group" style="text-decoration:none; display:flex; flex-direction:column; height:100%; background:#ffffff; border:1px solid #e3dfd4; border-top:3px solid ${card.accent}; border-radius:14px; box-shadow:0 4px 18px rgba(5,28,18,0.04);">
-          <div class="service-card-inner" style="padding:32px 32px 28px; flex:1; display:flex; flex-direction:column;">
-            <div style="display:flex; align-items:center; gap:14px; margin-bottom:18px;">
-              <span style="width:44px; height:44px; border-radius:10px; background:${card.iconBg}; border:1px solid #e8e2d4; display:inline-flex; align-items:center; justify-content:center; flex-shrink:0;">
-                <i class="fas ${card.icon}" style="font-size:1.05rem; color:${card.iconColor};"></i>
-              </span>
-              <span style="font-family:'Plus Jakarta Sans',sans-serif; font-size:0.76rem; font-weight:600; color:#6b7280; line-height:1.35;">${card.kicker}</span>
-            </div>
-            <h3 style="font-family:'DM Serif Display',serif; font-size:clamp(1.45rem,2.1vw,1.78rem); color:var(--forest); margin:0 0 12px; font-weight:400; line-height:1.2;">${escHtml(card.title)}</h3>
-            <p style="font-family:'Plus Jakarta Sans',sans-serif; font-size:0.93rem; line-height:1.75; color:#4b5563; margin:0 0 24px; flex:1;">${escHtml(card.desc)}</p>
-            <div style="display:flex; align-items:center; justify-content:space-between; padding-top:16px; border-top:1px solid #efece6; margin-top:auto;">
-              <span style="display:inline-flex; align-items:center; gap:8px; font-family:'Plus Jakarta Sans',sans-serif; font-size:0.85rem; font-weight:700; color:var(--forest);">${card.cta} <i class="fas fa-arrow-right" style="font-size:0.72rem; color:var(--gold-dark);"></i></span>
-            </div>
+  <!-- LET US MANAGE YOUR SHORTLETS OR HOTEL -->
+  <section style="background:var(--cream); padding:80px 0; border-top:1px solid #ebe7df;">
+    <div class="max-w-7xl mx-auto px-6">
+      <div style="display:grid; grid-template-columns:1fr 1fr; gap:60px; align-items:center;" class="manage-grid">
+        <div>
+          <p style="font-family:'Plus Jakarta Sans',sans-serif; font-size:0.7rem; font-weight:700; letter-spacing:0.18em; text-transform:uppercase; color:var(--gold-dark); margin-bottom:14px;">PROPERTY MANAGEMENT</p>
+          <h2 style="font-family:'DM Serif Display',serif; font-size:clamp(1.8rem,3.5vw,2.8rem); line-height:1.14; color:var(--forest); font-weight:400; margin-bottom:18px; text-wrap:balance;">${escHtml(settings.manage_section_title || 'Let Us Manage Your Property')}</h2>
+          <p style="font-family:'Plus Jakarta Sans',sans-serif; font-size:0.92rem; line-height:1.85; color:#555; margin-bottom:26px;">${escHtml(settings.manage_section_body || 'We are an ethical brand built on transparency, integrity, and results. Whether you own a shortlet apartment, serviced residence, or a hotel — we handle everything from marketing, guest management, maintenance to revenue optimisation. Earn more while we manage for you.')}</p>
+          <div style="display:flex; flex-direction:column; gap:14px; margin-bottom:30px;">
+            ${[
+              {icon:'fa-shield-alt', text:'Transparent & ethical management — full accountability at every step'},
+              {icon:'fa-chart-line', text:'Maximised returns through dynamic pricing and marketing strategies'},
+              {icon:'fa-users', text:'Professional team handling bookings, guests, and property maintenance'},
+              {icon:'fa-star', text:'5-star guest experiences that drive reviews and repeat stays'},
+            ].map(f => `
+              <div style="display:flex; align-items:flex-start; gap:14px;">
+                <div style="width:34px; height:34px; border-radius:8px; background:rgba(5,28,18,0.07); display:flex; align-items:center; justify-content:center; flex-shrink:0; margin-top:2px;">
+                  <i class="fas ${f.icon}" style="color:var(--gold-dark); font-size:0.85rem;"></i>
+                </div>
+                <p style="font-family:'Plus Jakarta Sans',sans-serif; font-size:0.875rem; color:#444; line-height:1.65; margin:0;">${f.text}</p>
+              </div>
+            `).join('')}
           </div>
-        </a>`).join('')}
+          <div style="display:flex; gap:14px; flex-wrap:wrap;">
+            <a href="/hospitality" class="btn-primary whitespace-nowrap shrink-0">Get Started <i class="fas fa-arrow-right" style="font-size:0.75rem;"></i></a>
+            <a href="/contact" class="btn-outline whitespace-nowrap shrink-0" style="background:transparent; border-color:var(--forest); color:var(--forest);" onmouseover="this.style.background='var(--forest)'; this.style.color='#fff';" onmouseout="this.style.background='transparent'; this.style.color='var(--forest)';">Talk to Us</a>
+          </div>
+        </div>
+        <div style="background:var(--forest); border-radius:16px; padding:40px 36px; color:#fff;">
+          <p style="font-family:'Plus Jakarta Sans',sans-serif; font-size:0.7rem; font-weight:700; letter-spacing:0.15em; text-transform:uppercase; color:var(--gold); margin-bottom:12px;">OUR PROMISE TO YOU</p>
+          <h3 style="font-family:'DM Serif Display',serif; font-size:1.5rem; color:#fff; margin-bottom:14px; font-weight:400; line-height:1.3;">Ethical Management.<br/>Maximum Returns.</h3>
+          <p style="font-family:'Plus Jakarta Sans',sans-serif; font-size:0.875rem; color:rgba(255,255,255,0.68); margin-bottom:26px; line-height:1.7;">We are a people-first company built on transparency. Your property, your income — our expertise at every step.</p>
+          <div style="display:flex; flex-direction:column; gap:12px; margin-bottom:28px;">
+            ${[
+              'Full transparency — detailed monthly reports',
+              '24/7 guest support & emergency response',
+              'Dynamic pricing for maximum occupancy',
+              'Multi-platform OTA listing & management',
+            ].map(item => `
+              <div style="display:flex; align-items:center; gap:10px;">
+                <i class="fas fa-check" style="color:var(--gold); font-size:0.75rem; flex-shrink:0;"></i>
+                <span style="font-family:'Plus Jakarta Sans',sans-serif; font-size:0.84rem; color:rgba(255,255,255,0.84);">${item}</span>
+              </div>
+            `).join('')}
+          </div>
+          <a href="/hospitality" style="display:flex; align-items:center; justify-content:center; gap:8px; padding:14px 20px; background:var(--gold); color:#1a1a1a; font-family:'Plus Jakarta Sans',sans-serif; font-size:0.875rem; font-weight:700; text-decoration:none; border-radius:6px; transition:opacity 0.2s;" onmouseover="this.style.opacity='0.88'" onmouseout="this.style.opacity='1'">
+            List Your Property With Us <i class="fas fa-arrow-right" style="font-size:0.75rem;"></i>
+          </a>
+        </div>
       </div>
     </div>
   </section>
+  <style>
+    @media (max-width:900px) { .manage-grid { grid-template-columns:1fr !important; gap:32px !important; } }
+  </style>
 
   <!-- OTA LISTING OPTIMIZATION SHOWCASE (WITH OTA PLATFORM ICONS) -->
   <section style="background:linear-gradient(135deg, #051C12 0%, #092619 55%, #0B1F3A 100%); padding:78px 0; position:relative; overflow:hidden; border-top:1px solid rgba(201,168,76,0.22); border-bottom:1px solid rgba(201,168,76,0.22);">
@@ -4238,62 +4343,6 @@ function homePage(featured: any[], recent: any[], settings: Record<string, strin
       </div>
     </div>
   </section>
-
-  <!-- LET US MANAGE YOUR SHORTLETS OR HOTEL -->
-  <section style="background:var(--cream); padding:80px 0;">
-    <div class="max-w-7xl mx-auto px-6">
-      <div style="display:grid; grid-template-columns:1fr 1fr; gap:60px; align-items:center;" class="manage-grid">
-        <div>
-          <p style="font-family:'Plus Jakarta Sans',sans-serif; font-size:0.7rem; font-weight:700; letter-spacing:0.18em; text-transform:uppercase; color:var(--gold-dark); margin-bottom:14px;">PROPERTY MANAGEMENT</p>
-          <h2 style="font-family:'DM Serif Display',serif; font-size:clamp(1.8rem,3.5vw,2.8rem); line-height:1.14; color:var(--forest); font-weight:400; margin-bottom:18px; text-wrap:balance;">${escHtml(settings.manage_section_title || 'Let Us Manage Your Property')}</h2>
-          <p style="font-family:'Plus Jakarta Sans',sans-serif; font-size:0.92rem; line-height:1.85; color:#555; margin-bottom:26px;">${escHtml(settings.manage_section_body || 'We are an ethical brand built on transparency, integrity, and results. Whether you own a shortlet apartment, serviced residence, or a hotel — we handle everything from marketing, guest management, maintenance to revenue optimisation. Earn more while we manage for you.')}</p>
-          <div style="display:flex; flex-direction:column; gap:14px; margin-bottom:30px;">
-            ${[
-              {icon:'fa-shield-alt', text:'Transparent & ethical management — full accountability at every step'},
-              {icon:'fa-chart-line', text:'Maximised returns through dynamic pricing and marketing strategies'},
-              {icon:'fa-users', text:'Professional team handling bookings, guests, and property maintenance'},
-              {icon:'fa-star', text:'5-star guest experiences that drive reviews and repeat stays'},
-            ].map(f => `
-              <div style="display:flex; align-items:flex-start; gap:14px;">
-                <div style="width:34px; height:34px; border-radius:8px; background:rgba(5,28,18,0.07); display:flex; align-items:center; justify-content:center; flex-shrink:0; margin-top:2px;">
-                  <i class="fas ${f.icon}" style="color:var(--gold-dark); font-size:0.85rem;"></i>
-                </div>
-                <p style="font-family:'Plus Jakarta Sans',sans-serif; font-size:0.875rem; color:#444; line-height:1.65; margin:0;">${f.text}</p>
-              </div>
-            `).join('')}
-          </div>
-          <div style="display:flex; gap:14px; flex-wrap:wrap;">
-            <a href="/hospitality" class="btn-primary whitespace-nowrap shrink-0">Get Started <i class="fas fa-arrow-right" style="font-size:0.75rem;"></i></a>
-            <a href="/contact" class="btn-outline whitespace-nowrap shrink-0" style="background:transparent; border-color:var(--forest); color:var(--forest);" onmouseover="this.style.background='var(--forest)'; this.style.color='#fff';" onmouseout="this.style.background='transparent'; this.style.color='var(--forest)';">Talk to Us</a>
-          </div>
-        </div>
-        <div style="background:var(--forest); border-radius:16px; padding:40px 36px; color:#fff;">
-          <p style="font-family:'Plus Jakarta Sans',sans-serif; font-size:0.7rem; font-weight:700; letter-spacing:0.15em; text-transform:uppercase; color:var(--gold); margin-bottom:12px;">OUR PROMISE TO YOU</p>
-          <h3 style="font-family:'DM Serif Display',serif; font-size:1.5rem; color:#fff; margin-bottom:14px; font-weight:400; line-height:1.3;">Ethical Management.<br/>Maximum Returns.</h3>
-          <p style="font-family:'Plus Jakarta Sans',sans-serif; font-size:0.875rem; color:rgba(255,255,255,0.68); margin-bottom:26px; line-height:1.7;">We are a people-first company built on transparency. Your property, your income — our expertise at every step.</p>
-          <div style="display:flex; flex-direction:column; gap:12px; margin-bottom:28px;">
-            ${[
-              'Full transparency — detailed monthly reports',
-              '24/7 guest support & emergency response',
-              'Dynamic pricing for maximum occupancy',
-              'Multi-platform OTA listing & management',
-            ].map(item => `
-              <div style="display:flex; align-items:center; gap:10px;">
-                <i class="fas fa-check" style="color:var(--gold); font-size:0.75rem; flex-shrink:0;"></i>
-                <span style="font-family:'Plus Jakarta Sans',sans-serif; font-size:0.84rem; color:rgba(255,255,255,0.84);">${item}</span>
-              </div>
-            `).join('')}
-          </div>
-          <a href="/hospitality" style="display:flex; align-items:center; justify-content:center; gap:8px; padding:14px 20px; background:var(--gold); color:#1a1a1a; font-family:'Plus Jakarta Sans',sans-serif; font-size:0.875rem; font-weight:700; text-decoration:none; border-radius:6px; transition:opacity 0.2s;" onmouseover="this.style.opacity='0.88'" onmouseout="this.style.opacity='1'">
-            List Your Property With Us <i class="fas fa-arrow-right" style="font-size:0.75rem;"></i>
-          </a>
-        </div>
-      </div>
-    </div>
-  </section>
-  <style>
-    @media (max-width:900px) { .manage-grid { grid-template-columns:1fr !important; gap:32px !important; } }
-  </style>
 
   <!-- LET US HELP YOU FIND YOUR NEXT PROPERTY -->
   <section id="find-next-property" style="background:#fff; padding:80px 0; border-top:1px solid #ebe7df; border-bottom:1px solid #ebe7df;">
