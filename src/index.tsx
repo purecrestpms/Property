@@ -57,6 +57,14 @@ async function getSiteSettings(db: D1Database): Promise<Record<string, string>> 
   }
 }
 
+function getPublicSectionToggles(settings: Record<string, string> = {}) {
+  return {
+    showProperties: settings.nav_show_properties === '1',
+    showListings: settings.nav_show_listings === '1',
+    showShortlets: settings.nav_show_shortlets === '1',
+  }
+}
+
 // ========== HOME PAGE ==========
 app.get('/', async (c) => {
   const db = c.env.DB
@@ -128,6 +136,10 @@ app.get('/', async (c) => {
 // ========== PROPERTIES LIST PAGE ==========
 app.get('/properties', async (c) => {
   const db = c.env.DB
+  const settings = await getSiteSettings(db)
+  if (!getPublicSectionToggles(settings).showProperties) {
+    return c.html(notFoundPage(settings), 404)
+  }
   const category = c.req.query('category') || ''
   const area = c.req.query('area') || ''
   const type = c.req.query('type') || ''
@@ -167,12 +179,16 @@ app.get('/properties', async (c) => {
     sidebarAds = adsResult.results || []
   } catch (e) {}
 
-  return c.html(propertiesPage(properties, total, page, limit, { category, area, type, minPrice, maxPrice, beds, search }, sidebarAds))
+  return c.html(propertiesPage(properties, total, page, limit, { category, area, type, minPrice, maxPrice, beds, search }, sidebarAds, settings))
 })
 
 // ========== LISTINGS PAGE ==========
 app.get('/listings', async (c) => {
   const db = c.env.DB
+  const settings = await getSiteSettings(db)
+  if (!getPublicSectionToggles(settings).showListings) {
+    return c.html(notFoundPage(settings), 404)
+  }
   const search = c.req.query('q') || ''
   const category = c.req.query('category') || ''
   const area = c.req.query('area') || ''
@@ -199,12 +215,16 @@ app.get('/listings', async (c) => {
     properties = result.results || []
   } catch (e) {}
 
-  return c.html(listingsPage(properties, total, page, limit, { search, category, area }))
+  return c.html(listingsPage(properties, total, page, limit, { search, category, area }, settings))
 })
 
 // ========== SHORTLETS PAGE ==========
 app.get('/shortlets', async (c) => {
   const db = c.env.DB
+  const settings = await getSiteSettings(db)
+  if (!getPublicSectionToggles(settings).showShortlets) {
+    return c.html(notFoundPage(settings), 404)
+  }
   const area = c.req.query('area') || ''
   const beds = c.req.query('beds') || ''
   const search = c.req.query('q') || ''
@@ -236,7 +256,7 @@ app.get('/shortlets', async (c) => {
     properties = result.results || []
   } catch (e) {}
 
-  return c.html(shortletsPage(properties, total, page, limit, { area, beds, search, checkin, checkout, duration, maxprice }))
+  return c.html(shortletsPage(properties, total, page, limit, { area, beds, search, checkin, checkout, duration, maxprice }, settings))
 })
 
 // ========== SINGLE PROPERTY PAGE ==========
@@ -246,6 +266,7 @@ app.get('/property/:id', async (c) => {
   if (id === 'PC-ENUGU-01') {
     return c.redirect('/property/richgate-apartments-enugu', 301)
   }
+  const settings = await getSiteSettings(db)
   let property: any = null
   let similar: any[] = []
   let agent: any = null
@@ -277,8 +298,8 @@ app.get('/property/:id', async (c) => {
     }
   } catch (e) {}
 
-  if (!property) return c.html(notFoundPage())
-  return c.html(propertyDetailPage(property, similar, agent, videos, sidebarAds, rooms))
+  if (!property) return c.html(notFoundPage(settings), 404)
+  return c.html(propertyDetailPage(property, similar, agent, videos, sidebarAds, rooms, settings))
 })
 
 // ========== BLOG LIST PAGE ==========
@@ -305,13 +326,15 @@ app.get('/blog', async (c) => {
     bannerAds = adsResult.results || []
   } catch (e) {}
 
-  return c.html(blogListPage(posts, total, page, limit, category, bannerAds))
+  const settings = await getSiteSettings(db)
+  return c.html(blogListPage(posts, total, page, limit, category, bannerAds, settings))
 })
 
 // ========== BLOG SINGLE PAGE ==========
 app.get('/blog/:slug', async (c) => {
   const db = c.env.DB
   const slug = c.req.param('slug')
+  const settings = await getSiteSettings(db)
   let post: any = null
   let related: any[] = []
   let sidebarAds: any[] = []
@@ -329,13 +352,14 @@ app.get('/blog/:slug', async (c) => {
     }
   } catch (e) {}
 
-  if (!post) return c.html(notFoundPage())
-  return c.html(blogPostPage(post, related, sidebarAds, inlineAds))
+  if (!post) return c.html(notFoundPage(settings), 404)
+  return c.html(blogPostPage(post, related, sidebarAds, inlineAds, settings))
 })
 
 // ========== AREAS PAGE ==========
 app.get('/areas', async (c) => {
   const db = c.env.DB
+  const settings = await getSiteSettings(db)
   let areaCounts: any[] = []
   try {
     const result = await db.prepare(
@@ -343,7 +367,7 @@ app.get('/areas', async (c) => {
     ).all()
     areaCounts = result.results || []
   } catch (e) {}
-  return c.html(areasPage(areaCounts))
+  return c.html(areasPage(areaCounts, settings))
 })
 
 // ========== CONTACT PAGE ==========
@@ -353,13 +377,22 @@ app.get('/contact', async (c) => {
 })
 
 // ========== PRIVACY POLICY PAGE ==========
-app.get('/privacy', (c) => c.html(privacyPage()))
+app.get('/privacy', async (c) => {
+  const settings = await getSiteSettings(c.env.DB)
+  return c.html(privacyPage(settings))
+})
 
 // ========== TERMS PAGE ==========
-app.get('/terms', (c) => c.html(termsPage()))
+app.get('/terms', async (c) => {
+  const settings = await getSiteSettings(c.env.DB)
+  return c.html(termsPage(settings))
+})
 
 // ========== DISCLAIMER PAGE ==========
-app.get('/disclaimer', (c) => c.html(disclaimerPage()))
+app.get('/disclaimer', async (c) => {
+  const settings = await getSiteSettings(c.env.DB)
+  return c.html(disclaimerPage(settings))
+})
 
 // ========== ABOUT US PAGE ==========
 app.get('/about', async (c) => {
@@ -440,12 +473,13 @@ app.get('/technology', async (c) => {
 // ========== PROJECTS PAGE ==========
 app.get('/projects', async (c) => {
   const db = c.env.DB
+  const settings = await getSiteSettings(db)
   let properties: any[] = []
   try {
     const result = await db.prepare(`SELECT * FROM properties WHERE status = 'active' ORDER BY is_featured DESC, created_at DESC LIMIT 20`).all()
     properties = result.results || []
   } catch (e) {}
-  return c.html(projectsPage(properties))
+  return c.html(projectsPage(properties, settings))
 })
 
 // ========== CAREERS PAGE ==========
@@ -1862,7 +1896,8 @@ app.get('/gallery', async (c) => {
     const vidResult = await db.prepare(`SELECT * FROM gallery WHERE is_active=1 AND media_type='video' ORDER BY sort_order ASC, created_at DESC`).all()
     videos = vidResult.results || []
   } catch (e) { console.error('Gallery load error:', e) }
-  return c.html(galleryPage(images, videos))
+  const settings = await getSiteSettings(db)
+  return c.html(galleryPage(images, videos, settings))
 })
 
 // ========== ADMIN GALLERY MANAGEMENT ==========
@@ -2418,6 +2453,48 @@ app.post('/admin/cms/save', async (c) => {
   return c.redirect(`/admin/cms?tab=${encodeURIComponent(tab)}&saved=1`)
 })
 
+// API: Toggle visibility of Properties, Listings, and Short Lets in header & public pages
+app.post('/api/admin/nav-toggles', async (c) => {
+  if (!hasAdminCookie(c)) {
+    return c.json({ success: false, error: 'Unauthorized — please log in to Admin' }, 401)
+  }
+  const db = c.env.DB
+  const allowedKeys = new Set(['nav_show_properties', 'nav_show_listings', 'nav_show_shortlets'])
+  try {
+    const body = await c.req.json() as Record<string, any>
+    const updates: Record<string, string> = {}
+    if (typeof body.key === 'string' && allowedKeys.has(body.key)) {
+      updates[body.key] = (body.enabled === true || body.enabled === 1 || body.enabled === '1') ? '1' : '0'
+    } else if (body.toggles && typeof body.toggles === 'object') {
+      for (const k of allowedKeys) {
+        if (k in body.toggles) {
+          const v = body.toggles[k]
+          updates[k] = (v === true || v === 1 || v === '1') ? '1' : '0'
+        }
+      }
+    }
+    if (!Object.keys(updates).length) {
+      return c.json({ success: false, error: 'Invalid toggle parameters' }, 400)
+    }
+    for (const [k, v] of Object.entries(updates)) {
+      await db.prepare(
+        `INSERT INTO site_settings (key, value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=?, updated_at=CURRENT_TIMESTAMP`
+      ).bind(k, v, v).run()
+    }
+    const settings = await getSiteSettings(db)
+    return c.json({
+      success: true,
+      toggles: {
+        nav_show_properties: settings.nav_show_properties === '1' ? '1' : '0',
+        nav_show_listings: settings.nav_show_listings === '1' ? '1' : '0',
+        nav_show_shortlets: settings.nav_show_shortlets === '1' ? '1' : '0',
+      }
+    })
+  } catch (e: any) {
+    return c.json({ success: false, error: String(e?.message || 'Failed to update visibility toggles') }, 500)
+  }
+})
+
 // API: Upload any CMS / site setting image and save directly to media_uploads + site_settings
 app.post('/api/upload-service-image', async (c) => {
   if (!hasAdminCookie(c)) return c.json({ success: false, error: 'Unauthorized — please log in to Admin' }, 401)
@@ -2796,7 +2873,8 @@ app.post('/find-my-home', async (c) => {
       body.move_in_timeframe || '', body.additional_details || '',
       body.source as string || 'find-my-home'
     ).run()
-    return c.html(findMyHomeSuccessPage())
+    const settings = await getSiteSettings(db)
+    return c.html(findMyHomeSuccessPage(settings))
   } catch (e: any) {
     console.error('Find-my-home error:', e)
     const settings = await getSiteSettings(db)
@@ -2924,7 +3002,8 @@ app.post('/submit-property', async (c) => {
       parseInt(body.year_built as string)||null,
       'pending'
     ).run()
-    return c.html(submitPropertySuccessPage())
+    const settings = await getSiteSettings(db)
+    return c.html(submitPropertySuccessPage(settings))
   } catch (e: any) {
     console.error('Submission error:', e)
     const settings = await getSiteSettings(db)
@@ -3190,7 +3269,8 @@ app.get('/careers/job/:id', async (c) => {
     job = await db.prepare(`SELECT * FROM job_listings WHERE id=? AND is_active=1`).bind(id).first()
   } catch(e) {}
   if (!job) return c.redirect('/careers')
-  return c.html(jobDetailPage(job))
+  const settings = await getSiteSettings(db)
+  return c.html(jobDetailPage(job, settings))
 })
 
 // ==========================================
@@ -3216,7 +3296,13 @@ app.get('/careers', async (c) => {
     const r = await db.prepare(`SELECT * FROM job_listings WHERE is_active=1 ORDER BY created_at DESC`).all()
     jobs = r.results || []
   } catch(e) {}
-  return c.html(careersPage(jobs))
+  const settings = await getSiteSettings(db)
+  return c.html(careersPage(jobs, settings))
+})
+
+app.notFound(async (c) => {
+  const settings = await getSiteSettings(c.env.DB)
+  return c.html(notFoundPage(settings), 404)
 })
 
 export default app
@@ -3636,11 +3722,14 @@ function layout(title: string, content: string, extraHead: string = '', settings
       <span style="font-family:'DM Serif Display',serif; font-size:1.25rem; color:#fff; letter-spacing:0.04em; font-weight:400;">Purecrest</span>
     </a>
     <!-- Desktop Nav -->
+    ${(() => {
+      const { showProperties, showListings, showShortlets } = getPublicSectionToggles(settings)
+      return `
     <nav class="hidden lg:flex items-center gap-5">
       <a href="/" class="nav-link">Home</a>
-      <a href="/properties" class="nav-link">Properties</a>
-      <a href="/listings" class="nav-link">Listings</a>
-      <a href="/shortlets" class="nav-link">Short Lets</a>
+      ${showProperties ? `<a href="/properties" class="nav-link">Properties</a>` : ''}
+      ${showListings ? `<a href="/listings" class="nav-link">Listings</a>` : ''}
+      ${showShortlets ? `<a href="/shortlets" class="nav-link">Short Lets</a>` : ''}
       <div style="position:relative;" class="group">
         <a href="/services" class="nav-link flex items-center gap-1">Services <i class="fas fa-chevron-down" style="font-size:0.6rem;"></i></a>
         <div style="position:absolute;top:100%;left:0;min-width:260px;background:var(--forest-mid);border:1px solid rgba(201,168,76,0.2);border-radius:8px;padding:8px 0;z-index:100;opacity:0;pointer-events:none;transform:translateY(8px);transition:all 0.2s;" id="servicesDropdown">
@@ -3669,9 +3758,9 @@ function layout(title: string, content: string, extraHead: string = '', settings
   <div id="mobileMenu" class="hidden lg:hidden border-t px-4 pb-5 pt-3" style="background:var(--forest-mid);border-color:rgba(255,255,255,0.08);">
     <nav class="flex flex-col gap-0">
       <a href="/" class="nav-link py-3 border-b" style="border-color:rgba(255,255,255,0.07);">Home</a>
-      <a href="/properties" class="nav-link py-3 border-b" style="border-color:rgba(255,255,255,0.07);">Properties</a>
-      <a href="/listings" class="nav-link py-3 border-b" style="border-color:rgba(255,255,255,0.07);">Listings</a>
-      <a href="/shortlets" class="nav-link py-3 border-b" style="border-color:rgba(255,255,255,0.07);">Short Lets</a>
+      ${showProperties ? `<a href="/properties" class="nav-link py-3 border-b" style="border-color:rgba(255,255,255,0.07);">Properties</a>` : ''}
+      ${showListings ? `<a href="/listings" class="nav-link py-3 border-b" style="border-color:rgba(255,255,255,0.07);">Listings</a>` : ''}
+      ${showShortlets ? `<a href="/shortlets" class="nav-link py-3 border-b" style="border-color:rgba(255,255,255,0.07);">Short Lets</a>` : ''}
       <a href="/hospitality" class="nav-link py-3 border-b" style="border-color:rgba(255,255,255,0.07);">Hospitality Management</a>
       <a href="/ota-listing" class="nav-link py-3 border-b" style="border-color:rgba(255,255,255,0.07);">OTA Listing Optimization</a>
       <a href="/virtual-support" class="nav-link py-3 border-b" style="border-color:rgba(255,255,255,0.07);">Virtual Support</a>
@@ -3682,7 +3771,8 @@ function layout(title: string, content: string, extraHead: string = '', settings
       <a href="/admin/login" class="nav-link py-3 border-b" style="border-color:rgba(255,255,255,0.07);color:var(--gold);">Admin Login</a>
       <a href="/contact" class="btn-cta mt-4 justify-center">Contact Us</a>
     </nav>
-  </div>
+  </div>`
+    })()}
 </header>
 
 ${content}
@@ -3715,7 +3805,15 @@ ${content}
       <div>
         <h4 style="color:#fff; font-family:'Plus Jakarta Sans',sans-serif; font-weight:600; font-size:0.875rem; letter-spacing:0.05em; margin-bottom:20px;">Our Services</h4>
         <ul style="list-style:none; padding:0; margin:0;">
-          ${[['Hospitality Management','/hospitality'],['OTA Listing Optimization','/ota-listing'],['Hospitality Virtual Support','/virtual-support'],['Serviced Apartments','/shortlets'],['Property Development','/property'],['Real Estate Sales & Leasing','/property'],['Technology Solutions','/technology']].map(([label,href])=>`<li style="margin-bottom:10px;"><a href="${href}" style="color:#8a9688;font-size:0.875rem;font-family:'Plus Jakarta Sans',sans-serif;text-decoration:none;transition:color 0.2s;" onmouseover="this.style.color='var(--gold)'" onmouseout="this.style.color='#8a9688'">${label}</a></li>`).join('')}
+          ${[
+            ['Hospitality Management','/hospitality'],
+            ['OTA Listing Optimization','/ota-listing'],
+            ['Hospitality Virtual Support','/virtual-support'],
+            ...(getPublicSectionToggles(settings).showShortlets ? [['Serviced Apartments','/shortlets']] : []),
+            ['Property Development','/property'],
+            ['Real Estate Sales & Leasing','/property'],
+            ['Technology Solutions','/technology'],
+          ].map(([label,href])=>`<li style="margin-bottom:10px;"><a href="${href}" style="color:#8a9688;font-size:0.875rem;font-family:'Plus Jakarta Sans',sans-serif;text-decoration:none;transition:color 0.2s;" onmouseover="this.style.color='var(--gold)'" onmouseout="this.style.color='#8a9688'">${label}</a></li>`).join('')}
         </ul>
       </div>
       <!-- Contact -->
@@ -3878,6 +3976,8 @@ function homePage(featured: any[], recent: any[], settings: Record<string, strin
   const otherFeatured = richgateProp
     ? featured.filter((p: any) => p.id !== richgateProp.id && p.listing_id !== richgateProp.listing_id)
     : featured
+  const { showProperties, showListings, showShortlets } = getPublicSectionToggles(settings)
+  const searchFormAction = showProperties ? '/properties' : (showListings ? '/listings' : '')
 
   const content = `
   <!-- HERO SECTION: Hospitality & Property Management -->
@@ -3901,10 +4001,11 @@ function homePage(featured: any[], recent: any[], settings: Record<string, strin
     </div>
   </section>
 
+  ${searchFormAction ? `
   <!-- HOME QUICK SEARCH BAR -->
   <section style="background:#fff; padding:28px 0; border-bottom:1px solid #ebe7df;">
     <div class="max-w-7xl mx-auto px-4 md:px-6">
-      <form method="GET" action="/properties" style="background:var(--cream); border-radius:12px; padding:18px 22px; border:1px solid #e4dfd6;">
+      <form method="GET" action="${searchFormAction}" style="background:var(--cream); border-radius:12px; padding:18px 22px; border:1px solid #e4dfd6;">
         <p style="font-family:'Plus Jakarta Sans',sans-serif; font-size:0.7rem; font-weight:700; color:#6b6b66; letter-spacing:0.14em; text-transform:uppercase; margin-bottom:12px; display:flex; align-items:center; gap:7px;"><i class="fas fa-search" style="color:var(--gold);"></i> Search Residences, Shortlets &amp; Land Across Nigeria</p>
         <div style="display:grid; grid-template-columns:2fr 1fr 1.1fr 1fr auto; gap:10px; align-items:end;" class="home-search-grid">
           <div>
@@ -3979,7 +4080,7 @@ function homePage(featured: any[], recent: any[], settings: Record<string, strin
         </style>
       </form>
     </div>
-  </section>
+  </section>` : ''}
 
   <!-- FEATURED RESIDENCES & RICHGATE ENUGU SPOTLIGHT -->
   <section id="featured-residences" style="background:#ffffff; padding:76px 0;">
@@ -3997,9 +4098,11 @@ function homePage(featured: any[], recent: any[], settings: Record<string, strin
             ['rent', 'For Rent'],
           ].map(([key, lbl], i) => `
           <button type="button" data-home-filter="${key}" onclick="filterHomeFeatured('${key}', this)" class="home-feat-tab whitespace-nowrap shrink-0 px-4 py-2 rounded-lg text-xs font-semibold transition-all cursor-pointer ${i === 0 ? 'bg-[#051C12] text-white' : 'bg-white text-gray-700 border border-[#dfdacf] hover:border-[#C9A84C]'}">${lbl}</button>`).join('')}
-          <a href="/properties" class="whitespace-nowrap shrink-0 ml-1 px-3 py-2 text-xs font-bold text-[#051C12] hover:text-[#A8883A] inline-flex items-center gap-1.5" style="text-decoration:none;">
-            All Listings <i class="fas fa-arrow-right text-[10px]"></i>
-          </a>
+          ${(showProperties || showListings) ? `<a href="${showProperties ? '/properties' : '/listings'}" class="whitespace-nowrap shrink-0 ml-1 px-3 py-2 text-xs font-bold text-[#051C12] hover:text-[#A8883A] inline-flex items-center gap-1.5" style="text-decoration:none;">
+            ${showProperties ? 'All Properties' : 'All Listings'} <i class="fas fa-arrow-right text-[10px]"></i>
+          </a>` : (showShortlets ? `<a href="/shortlets" class="whitespace-nowrap shrink-0 ml-1 px-3 py-2 text-xs font-bold text-[#051C12] hover:text-[#A8883A] inline-flex items-center gap-1.5" style="text-decoration:none;">
+            Short Lets <i class="fas fa-arrow-right text-[10px]"></i>
+          </a>` : '')}
         </div>
       </div>
 
@@ -4560,7 +4663,7 @@ function homePage(featured: any[], recent: any[], settings: Record<string, strin
 // ==========================================
 // PROPERTIES LIST PAGE
 // ==========================================
-function propertiesPage(properties: any[], total: number, page: number, limit: number, filters: any, sidebarAds: any[]): string {
+function propertiesPage(properties: any[], total: number, page: number, limit: number, filters: any, sidebarAds: any[], settings: Record<string, string> = {}): string {
   const pages = Math.ceil(total / limit)
   const lagosAreas = ['Victoria Island', 'Lekki', 'Ikoyi', 'Ajah', 'Yaba', 'Surulere', 'Ikeja', 'Lagos Island', 'Apapa', 'Maryland', 'Gbagada', 'Magodo', 'Lekki Phase 1', 'Sangotedo', 'Isale Eko', 'Oniru']
   const abujaAreas = ['Maitama', 'Wuse 2', 'Asokoro', 'Jabi', 'Garki', 'Utako', 'Guzape', 'Lugbe', 'Kubwa', 'Kado', 'Apo', 'Gwarinpa', 'Katampe', 'Lokogoma', 'Kuje', 'Dawaki']
@@ -4791,13 +4894,13 @@ function propertiesPage(properties: any[], total: number, page: number, limit: n
     @media (max-width:900px) { .owner-cta-grid { grid-template-columns:1fr !important; } }
   </style>`
 
-  return layout('Properties for Sale & Rent in Nigeria', content)
+  return layout('Properties for Sale & Rent in Nigeria', content, '', settings)
 }
 
 // ==========================================
 // LISTINGS PAGE
 // ==========================================
-function listingsPage(properties: any[], total: number, page: number, limit: number, filters: any): string {
+function listingsPage(properties: any[], total: number, page: number, limit: number, filters: any, settings: Record<string, string> = {}): string {
   const pages = Math.ceil(total / limit)
   const lagosAreas = ['Victoria Island', 'Lekki', 'Ikoyi', 'Ajah', 'Yaba', 'Surulere', 'Ikeja', 'Lagos Island', 'Apapa', 'Maryland', 'Gbagada', 'Magodo', 'Lekki Phase 1', 'Sangotedo']
   const abujaAreas = ['Maitama', 'Wuse 2', 'Asokoro', 'Jabi', 'Garki', 'Utako', 'Guzape', 'Lugbe', 'Kubwa', 'Kado', 'Apo', 'Gwarinpa', 'Katampe', 'Lokogoma', 'Kuje']
@@ -4941,13 +5044,13 @@ function listingsPage(properties: any[], total: number, page: number, limit: num
     </div>
   </div>`
 
-  return layout('Property Listings in Nigeria', content)
+  return layout('Property Listings in Nigeria', content, '', settings)
 }
 
 // ==========================================
 // SHORTLETS PAGE
 // ==========================================
-function shortletsPage(properties: any[], total: number, page: number, limit: number, filters: any): string {
+function shortletsPage(properties: any[], total: number, page: number, limit: number, filters: any, settings: Record<string, string> = {}): string {
   const pages = Math.ceil(total / limit)
   const lagosAreas = ['Victoria Island', 'Lekki', 'Ikoyi', 'Ajah', 'Yaba', 'Surulere', 'Ikeja', 'Lagos Island', 'Apapa', 'Maryland', 'Gbagada', 'Magodo', 'Lekki Phase 1', 'Sangotedo']
   const abujaAreas = ['Maitama', 'Wuse 2', 'Asokoro', 'Jabi', 'Garki', 'Utako', 'Guzape', 'Kubwa', 'Kado', 'Apo', 'Gwarinpa', 'Katampe', 'Lugbe', 'Kuje']
@@ -5164,13 +5267,13 @@ function shortletsPage(properties: any[], total: number, page: number, limit: nu
     </div>`}
   </div>`
 
-  return layout('Short Let Apartments in Lagos, Abuja & Port Harcourt | Purecrest', content)
+  return layout('Short Let Apartments in Lagos, Abuja & Port Harcourt | Purecrest', content, '', settings)
 }
 
 // ==========================================
 // PROPERTY DETAIL PAGE
 // ==========================================
-function propertyDetailPage(prop: any, similar: any[], agent: any, videos: any[], sidebarAds: any[], rooms: any[] = []): string {
+function propertyDetailPage(prop: any, similar: any[], agent: any, videos: any[], sidebarAds: any[], rooms: any[] = [], settings: Record<string, string> = {}): string {
   const imgs = getImages(prop)
   const facilities = getFacilities(prop)
   const amenities = getAmenities(prop)
@@ -5280,13 +5383,25 @@ function propertyDetailPage(prop: any, similar: any[], agent: any, videos: any[]
   <style>@media (max-width: 1023px) { #waFloatBtn { bottom: 82px !important; right: 14px !important; } }</style>
   <div class="max-w-7xl mx-auto px-3 sm:px-4 py-6 sm:py-8">
     <!-- Breadcrumb -->
+    ${(() => {
+      const { showProperties, showListings, showShortlets } = getPublicSectionToggles(settings)
+      const catText = prop.category === 'short-let' ? 'Short Let' : prop.category
+      const catHref = showProperties
+        ? `/properties?category=${prop.category}`
+        : (prop.category === 'short-let' && showShortlets
+            ? '/shortlets'
+            : (showListings ? `/listings?category=${prop.category}` : ''))
+      return `
     <nav class="text-sm text-gray-500 mb-4 sm:mb-6 flex items-center gap-2 flex-wrap">
       <a href="/" class="hover:text-[#0f1c3f]">Home</a>
       <span>/</span>
-      <a href="/properties?category=${prop.category}" class="hover:text-[#0f1c3f] capitalize">${prop.category === 'short-let' ? 'Short Let' : prop.category}</a>
+      ${catHref
+        ? `<a href="${catHref}" class="hover:text-[#0f1c3f] capitalize">${catText}</a>`
+        : `<span class="capitalize">${catText}</span>`}
       <span>/</span>
       <span class="text-gray-800 truncate max-w-xs">${prop.title}</span>
-    </nav>
+    </nav>`
+    })()}
 
     <!-- MOBILE sticky bottom action bar (Call, Book Now / Enquiry, WhatsApp) -->
     <div class="lg:hidden" style="height:72px;"></div>
@@ -6318,13 +6433,13 @@ function propertyDetailPage(prop: any, similar: any[], agent: any, videos: any[]
     </div>
   </div>`
 
-  return layout(prop.title, content)
+  return layout(prop.title, content, '', settings)
 }
 
 // ==========================================
 // BLOG LIST PAGE
 // ==========================================
-function blogListPage(posts: any[], total: number, page: number, limit: number, category: string, bannerAds: any[]): string {
+function blogListPage(posts: any[], total: number, page: number, limit: number, category: string, bannerAds: any[], settings: Record<string, string> = {}): string {
   const pages = Math.ceil(total / limit)
   const categories = ['Market News', 'Buying Guide', 'Renting Tips', 'Investment', 'Lifestyle', 'Abuja Living']
   const topAd = bannerAds[0]
@@ -6384,13 +6499,13 @@ function blogListPage(posts: any[], total: number, page: number, limit: number, 
     </div>`}
   </div>`
 
-  return layout('Blog', content)
+  return layout('Blog', content, '', settings)
 }
 
 // ==========================================
 // BLOG SINGLE PAGE
 // ==========================================
-function blogPostPage(post: any, related: any[], sidebarAds: any[], inlineAds: any[] = []): string {
+function blogPostPage(post: any, related: any[], sidebarAds: any[], inlineAds: any[] = [], settings: Record<string, string> = {}): string {
   const pageUrl = `https://purecrest.ng/blog/${post.slug}`
   const pageTitle = encodeURIComponent(post.title)
 
@@ -6477,23 +6592,31 @@ function blogPostPage(post: any, related: any[], sidebarAds: any[], inlineAds: a
             </div>
           </div>` : ''}
 
+          ${(() => {
+            const { showProperties, showListings, showShortlets } = getPublicSectionToggles(settings)
+            const propBase = showProperties ? '/properties' : (showListings ? '/listings' : '')
+            if (!propBase && !showShortlets) return ''
+            return `
           <div class="bg-white rounded-2xl shadow-sm p-5">
             <h3 class="banner-h2 font-bold text-gray-800 mb-3 text-sm">Browse Properties</h3>
             <div class="space-y-2">
-              <a href="/properties?category=buy" class="flex items-center justify-between p-3 rounded-xl hover:bg-gray-50 transition-colors">
+              ${propBase ? `
+              <a href="${propBase}?category=buy" class="flex items-center justify-between p-3 rounded-xl hover:bg-gray-50 transition-colors">
                 <span class="text-sm font-medium text-gray-700"><i class="fas fa-home mr-2" style="color:var(--navy);"></i>For Sale</span>
                 <i class="fas fa-arrow-right text-xs text-gray-400"></i>
               </a>
-              <a href="/properties?category=rent" class="flex items-center justify-between p-3 rounded-xl hover:bg-gray-50 transition-colors">
+              <a href="${propBase}?category=rent" class="flex items-center justify-between p-3 rounded-xl hover:bg-gray-50 transition-colors">
                 <span class="text-sm font-medium text-gray-700"><i class="fas fa-key mr-2 text-blue-600"></i>For Rent</span>
                 <i class="fas fa-arrow-right text-xs text-gray-400"></i>
-              </a>
+              </a>` : ''}
+              ${showShortlets ? `
               <a href="/shortlets" class="flex items-center justify-between p-3 rounded-xl hover:bg-gray-50 transition-colors">
                 <span class="text-sm font-medium text-gray-700"><i class="fas fa-calendar-alt mr-2 text-violet-600"></i>Short Let</span>
                 <i class="fas fa-arrow-right text-xs text-gray-400"></i>
-              </a>
+              </a>` : ''}
             </div>
-          </div>
+          </div>`
+          })()}
 
           ${sidebarAds.map(adBanner).join('')}
         </div>
@@ -6501,13 +6624,13 @@ function blogPostPage(post: any, related: any[], sidebarAds: any[], inlineAds: a
     </div>
   </div>`
 
-  return layout(post.title, content)
+  return layout(post.title, content, '', settings)
 }
 
 // ==========================================
 // AREAS PAGE
 // ==========================================
-function areasPage(areaCounts: any[]): string {
+function areasPage(areaCounts: any[], settings: Record<string, string> = {}): string {
   const areaData: Record<string, { image: string, desc: string }> = {
     'Maitama': { image: 'https://images.unsplash.com/photo-1486325212027-8081e485255e?w=600', desc: 'Premium diplomatic zone with luxury properties' },
     'Wuse 2': { image: 'https://images.unsplash.com/photo-1519501025264-65ba15a82390?w=600', desc: 'Vibrant business and residential district' },
@@ -6536,41 +6659,35 @@ function areasPage(areaCounts: any[]): string {
       <p class="text-gray-500">Explore properties across Abuja's best neighbourhoods</p>
     </div>
     <div class="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-6">
-      ${areaCounts.length > 0 ? areaCounts.map((a: any) => {
-        const info = areaData[a.area] || { image: 'https://images.unsplash.com/photo-1512917774080-9991f1c4c750?w=600', desc: 'Properties available in this area' }
-        return `
-        <a href="/properties?area=${encodeURIComponent(a.area)}" class="group rounded-2xl overflow-hidden shadow-md hover:shadow-xl transition-all duration-300 block">
-          <div class="relative overflow-hidden" style="height:200px;">
-            <img src="${info.image}" alt="${a.area}" class="w-full h-full object-cover group-hover:scale-110 transition-transform duration-500" loading="lazy" />
-            <div class="absolute inset-0 bg-gradient-to-t from-black/70 via-black/20 to-transparent"></div>
-            <div class="absolute bottom-0 left-0 right-0 p-4 text-white">
-              <h3 class="banner-h2 font-bold text-lg">${a.area}</h3>
-              <p class="text-xs text-gray-200">${a.count} propert${a.count===1?'y':'ies'}</p>
-            </div>
-          </div>
-          <div class="bg-white p-4">
-            <p class="text-sm text-gray-600">${info.desc}</p>
-            <span class="text-sm font-medium mt-2 inline-flex items-center gap-1" style="color: var(--gold-dark);">View Properties <i class="fas fa-arrow-right text-xs"></i></span>
-          </div>
-        </a>`
-      }).join('') : Object.entries(areaData).map(([name, info]) => `
-        <a href="/properties?area=${encodeURIComponent(name)}" class="group rounded-2xl overflow-hidden shadow-md hover:shadow-xl transition-all duration-300 block">
+      ${(() => {
+        const { showProperties, showListings } = getPublicSectionToggles(settings)
+        const areaBase = showProperties ? '/properties' : (showListings ? '/listings' : '')
+        const items = areaCounts.length > 0
+          ? areaCounts.map((a: any) => ({ name: a.area, count: a.count, info: areaData[a.area] || { image: 'https://images.unsplash.com/photo-1512917774080-9991f1c4c750?w=600', desc: 'Properties available in this area' } }))
+          : Object.entries(areaData).map(([name, info]) => ({ name, count: null, info }))
+        return items.map(({ name, count, info }) => {
+          const inner = `
           <div class="relative overflow-hidden" style="height:200px;">
             <img src="${info.image}" alt="${name}" class="w-full h-full object-cover group-hover:scale-110 transition-transform duration-500" loading="lazy" />
             <div class="absolute inset-0 bg-gradient-to-t from-black/70 via-black/20 to-transparent"></div>
             <div class="absolute bottom-0 left-0 right-0 p-4 text-white">
               <h3 class="banner-h2 font-bold text-lg">${name}</h3>
+              ${count !== null ? `<p class="text-xs text-gray-200">${count} propert${count===1?'y':'ies'}</p>` : ''}
             </div>
           </div>
           <div class="bg-white p-4">
             <p class="text-sm text-gray-600">${info.desc}</p>
-            <span class="text-sm font-medium mt-2 inline-flex items-center gap-1" style="color: var(--gold-dark);">View Properties <i class="fas fa-arrow-right text-xs"></i></span>
-          </div>
-        </a>`).join('')}
+            ${areaBase ? `<span class="text-sm font-medium mt-2 inline-flex items-center gap-1" style="color: var(--gold-dark);">View Properties <i class="fas fa-arrow-right text-xs"></i></span>` : ''}
+          </div>`
+          return areaBase
+            ? `<a href="${areaBase}?area=${encodeURIComponent(name)}" class="group rounded-2xl overflow-hidden shadow-md hover:shadow-xl transition-all duration-300 block">${inner}</a>`
+            : `<div class="group rounded-2xl overflow-hidden shadow-md block">${inner}</div>`
+        }).join('')
+      })()}
     </div>
   </div>`
 
-  return layout('Browse Areas', content)
+  return layout('Browse Areas', content, '', settings)
 }
 
 // ==========================================
@@ -6723,7 +6840,7 @@ function contactPage(settings: Record<string, string> = {}): string {
   return layout('Contact Us', content, '', settings)
 }
 
-function privacyPage(): string {
+function privacyPage(settings: Record<string, string> = {}): string {
   const content = `
   <!-- Hero -->
   <section style="background:var(--forest); padding:64px 0 52px;">
@@ -6893,10 +7010,10 @@ function privacyPage(): string {
       </div>
     </div>
   </section>`
-  return layout('Privacy Policy', content)
+  return layout('Privacy Policy', content, '', settings)
 }
 
-function termsPage(): string {
+function termsPage(settings: Record<string, string> = {}): string {
   const content = `
   <!-- Hero -->
   <section style="background:var(--navy); padding:64px 0 52px;">
@@ -7067,13 +7184,13 @@ function termsPage(): string {
       </div>
     </div>
   </section>`
-  return layout('Terms & Conditions', content)
+  return layout('Terms & Conditions', content, '', settings)
 }
 
 // ==========================================
 // DISCLAIMER PAGE
 // ==========================================
-function disclaimerPage(): string {
+function disclaimerPage(settings: Record<string, string> = {}): string {
   const content = `
   <div class="max-w-4xl mx-auto px-4 py-12">
     <div class="text-center mb-10">
@@ -7116,7 +7233,7 @@ function disclaimerPage(): string {
     </div>
     <div class="text-center mt-8"><a href="/" class="btn-navy text-white px-6 py-3 rounded-xl inline-block font-medium">Back to Home</a></div>
   </div>`
-  return layout('Disclaimer', content)
+  return layout('Disclaimer', content, '', settings)
 }
 
 // ==========================================
@@ -7233,7 +7350,7 @@ function aboutPage(settings: Record<string, string> = {}): string {
       <p style="font-family:'Plus Jakarta Sans',sans-serif; font-size:0.95rem; color:rgba(255,255,255,0.65); margin-bottom:32px; max-width:480px; margin-left:auto; margin-right:auto;">Whether you need a property, hospitality management, or business consulting, we're here to help.</p>
       <div style="display:flex; gap:14px; justify-content:center; flex-wrap:wrap;">
         <a href="/contact" class="btn-primary">Get in Touch <i class="fas fa-arrow-right" style="font-size:0.75rem;"></i></a>
-        <a href="/properties" class="btn-outline">Browse Properties</a>
+        ${getPublicSectionToggles(settings).showProperties ? `<a href="/properties" class="btn-outline">Browse Properties</a>` : (getPublicSectionToggles(settings).showListings ? `<a href="/listings" class="btn-outline">Browse Listings</a>` : '')}
       </div>
       <div style="margin-top:32px; display:flex; justify-content:center; gap:32px; flex-wrap:wrap;">
         <a href="https://wa.me/${waNum.replace(/[^0-9]/g,'')}" target="_blank" rel="noopener" style="font-family:'Plus Jakarta Sans',sans-serif; font-size:0.875rem; color:rgba(255,255,255,0.55); text-decoration:none; display:flex; align-items:center; gap:8px;"><i class="fab fa-whatsapp" style="color:#25d366;"></i>${waNum}</a>
@@ -7627,7 +7744,7 @@ function hospitalityPage(settings: Record<string, string> = {}): string {
         <h1 style="font-family:'DM Serif Display',serif; font-size:clamp(2.2rem,5vw,3.8rem); line-height:1.08; color:#fff; margin-bottom:24px; font-weight:400;">${formatMultiline(settings.hosp_hero_title, 'Your Property.\nOur Management.\nBetter Hospitality.')}</h1>
         <p style="font-family:'Plus Jakarta Sans',sans-serif; font-size:1rem; line-height:1.8; color:rgba(255,255,255,0.78); margin-bottom:36px; max-width:560px;">${escHtml(settings.hosp_hero_subtitle || 'We partner with hotel owners and property investors to professionally manage, reposition, and grow their hospitality assets — delivering world-class guest experiences and maximising owner returns.')}</p>
         <div style="display:flex; gap:14px; flex-wrap:wrap;">
-          <a href="/shortlets" class="btn-primary">Browse Shortlets</a>
+          ${getPublicSectionToggles(settings).showShortlets ? `<a href="/shortlets" class="btn-primary">Browse Shortlets</a>` : ''}
           <a href="/contact" class="btn-outline">Partner With Us</a>
         </div>
       </div>
@@ -7853,7 +7970,7 @@ function hospitalityPage(settings: Record<string, string> = {}): string {
       <p style="font-family:'Plus Jakarta Sans',sans-serif; font-size:0.9rem; line-height:1.7; color:rgba(255,255,255,0.65); max-width:520px; margin:0 auto 28px;">${escHtml(settings.hosp_cta_subtitle || 'Transparent reporting, professional management, and maximum revenue — all with zero compromise on standards.')}</p>
       <div style="display:flex; gap:14px; flex-wrap:wrap; justify-content:center;">
         <a href="/contact" class="btn-primary">Contact Us</a>
-        <a href="/shortlets" class="btn-outline">Browse Shortlets</a>
+        ${getPublicSectionToggles(settings).showShortlets ? `<a href="/shortlets" class="btn-outline">Browse Shortlets</a>` : ''}
       </div>
     </div>
   </section>`
@@ -7872,7 +7989,7 @@ function propertyServicesPage(settings: Record<string, string> = {}): string {
       <h1 style="font-family:'DM Serif Display',serif; font-size:clamp(2rem,4.5vw,3.5rem); color:#fff; font-weight:400; margin-bottom:18px; line-height:1.1;">${formatMultiline(settings.prop_hero_title, 'Property Sales, Leasing\n& Advisory')}</h1>
       <p style="font-family:'Plus Jakarta Sans',sans-serif; font-size:1rem; color:rgba(255,255,255,0.65); max-width:580px; margin:0 auto 32px; line-height:1.7;">${escHtml(settings.prop_hero_subtitle || 'We connect buyers, sellers, tenants, and investors with premium residential and commercial properties across Nigeria — with expert advisory at every step.')}</p>
       <div style="display:flex; gap:14px; justify-content:center; flex-wrap:wrap;">
-        <a href="/properties" class="btn-primary">Browse Properties <i class="fas fa-arrow-right" style="font-size:0.75rem;"></i></a>
+        ${getPublicSectionToggles(settings).showProperties ? `<a href="/properties" class="btn-primary">Browse Properties <i class="fas fa-arrow-right" style="font-size:0.75rem;"></i></a>` : (getPublicSectionToggles(settings).showListings ? `<a href="/listings" class="btn-primary">Browse Listings <i class="fas fa-arrow-right" style="font-size:0.75rem;"></i></a>` : '')}
         <a href="/contact" class="btn-outline">Talk to an Agent</a>
       </div>
     </div>
@@ -7914,17 +8031,26 @@ function propertyServicesPage(settings: Record<string, string> = {}): string {
         <h2 style="font-family:'DM Serif Display',serif; font-size:clamp(1.6rem,3vw,2.2rem); color:var(--forest); margin:0; font-weight:400;">Find the Right Property for You</h2>
       </div>
       <div style="display:grid; grid-template-columns:repeat(4,1fr); gap:16px;" class="prop-cat-grid">
-        ${[
-          {icon:'fa-building', label:'For Sale', href:'/properties?category=buy', desc:'Residential & commercial properties'},
-          {icon:'fa-key', label:'For Rent', href:'/properties?category=rent', desc:'Short & long-term rentals'},
-          {icon:'fa-calendar-alt', label:'Short Let', href:'/shortlets', desc:'Daily & weekly furnished apartments'},
-          {icon:'fa-map', label:'Land', href:'/properties?category=land', desc:'Plots & estates across Nigeria'},
-        ].map(c => `
-          <a href="${c.href}" style="text-decoration:none; background:#fff; border-radius:8px; padding:28px 20px; text-align:center; border:1px solid #e8e8e4; transition:all 0.2s;" onmouseover="this.style.borderColor='var(--gold)'; this.style.transform='translateY(-3px)'" onmouseout="this.style.borderColor='#e8e8e4'; this.style.transform='none'">
-            <h4 style="font-family:'DM Serif Display',serif; font-size:1rem; color:var(--forest); margin-bottom:6px; font-weight:400;">${c.label}</h4>
-            <p style="font-family:'Plus Jakarta Sans',sans-serif; font-size:0.8rem; color:#888;">${c.desc}</p>
-          </a>
-        `).join('')}
+        ${(() => {
+          const { showProperties, showListings, showShortlets } = getPublicSectionToggles(settings)
+          const propBase = showProperties ? '/properties' : (showListings ? '/listings' : '')
+          const cats = [
+            {icon:'fa-building', label:'For Sale', href: propBase ? `${propBase}?category=buy` : '', desc:'Residential & commercial properties'},
+            {icon:'fa-key', label:'For Rent', href: propBase ? `${propBase}?category=rent` : '', desc:'Short & long-term rentals'},
+            {icon:'fa-calendar-alt', label:'Short Let', href: showShortlets ? '/shortlets' : '', desc:'Daily & weekly furnished apartments'},
+            {icon:'fa-map', label:'Land', href: propBase ? `${propBase}?category=land` : '', desc:'Plots & estates across Nigeria'},
+          ]
+          return cats.map(c => c.href
+            ? `<a href="${c.href}" style="text-decoration:none; background:#fff; border-radius:8px; padding:28px 20px; text-align:center; border:1px solid #e8e8e4; transition:all 0.2s;" onmouseover="this.style.borderColor='var(--gold)'; this.style.transform='translateY(-3px)'" onmouseout="this.style.borderColor='#e8e8e4'; this.style.transform='none'">
+                <h4 style="font-family:'DM Serif Display',serif; font-size:1rem; color:var(--forest); margin-bottom:6px; font-weight:400;">${c.label}</h4>
+                <p style="font-family:'Plus Jakarta Sans',sans-serif; font-size:0.8rem; color:#888;">${c.desc}</p>
+              </a>`
+            : `<div style="background:#fff; border-radius:8px; padding:28px 20px; text-align:center; border:1px solid #e8e8e4;">
+                <h4 style="font-family:'DM Serif Display',serif; font-size:1rem; color:var(--forest); margin-bottom:6px; font-weight:400;">${c.label}</h4>
+                <p style="font-family:'Plus Jakarta Sans',sans-serif; font-size:0.8rem; color:#888;">${c.desc}</p>
+              </div>`
+          ).join('')
+        })()}
       </div>
     </div>
   </section>
@@ -7938,7 +8064,7 @@ function propertyServicesPage(settings: Record<string, string> = {}): string {
       <h2 style="font-family:'DM Serif Display',serif; font-size:clamp(1.8rem,3.5vw,2.8rem); color:#fff; margin-bottom:16px; font-weight:400;">${escHtml(settings.prop_cta_title || 'Looking for a Property?')}</h2>
       <p style="font-family:'Plus Jakarta Sans',sans-serif; font-size:0.95rem; color:rgba(255,255,255,0.65); margin-bottom:32px; max-width:480px; margin-left:auto; margin-right:auto;">${escHtml(settings.prop_cta_subtitle || 'Browse our curated listings or speak to one of our property experts today.')}</p>
       <div style="display:flex; gap:14px; justify-content:center; flex-wrap:wrap;">
-        <a href="/properties" class="btn-primary">Browse Properties <i class="fas fa-arrow-right" style="font-size:0.75rem;"></i></a>
+        ${getPublicSectionToggles(settings).showProperties ? `<a href="/properties" class="btn-primary">Browse Properties <i class="fas fa-arrow-right" style="font-size:0.75rem;"></i></a>` : (getPublicSectionToggles(settings).showListings ? `<a href="/listings" class="btn-primary">Browse Listings <i class="fas fa-arrow-right" style="font-size:0.75rem;"></i></a>` : '')}
         <a href="/contact" class="btn-outline">Contact an Agent</a>
       </div>
     </div>
@@ -8481,7 +8607,8 @@ function technologyPage(settings: Record<string, string> = {}): string {
 // ==========================================
 // PROJECTS PAGE
 // ==========================================
-function projectsPage(properties: any[]): string {
+function projectsPage(properties: any[], settings: Record<string, string> = {}): string {
+  const { showProperties, showListings } = getPublicSectionToggles(settings)
   const content = `
   <!-- Hero -->
   <section style="background:var(--forest); padding:80px 0 70px;">
@@ -8498,9 +8625,10 @@ function projectsPage(properties: any[]): string {
       <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
         ${properties.map(propertyCard).join('')}
       </div>
+      ${(showProperties || showListings) ? `
       <div style="text-align:center; margin-top:40px;">
-        <a href="/properties" class="btn-primary">View All Properties <i class="fas fa-arrow-right" style="font-size:0.75rem;"></i></a>
-      </div>` : `
+        <a href="${showProperties ? '/properties' : '/listings'}" class="btn-primary">View All Properties <i class="fas fa-arrow-right" style="font-size:0.75rem;"></i></a>
+      </div>` : ''}` : `
       <div style="text-align:center; padding:80px 0;">
         <div style="width:80px; height:80px; border-radius:50%; background:rgba(5,28,18,0.07); display:flex; align-items:center; justify-content:center; margin:0 auto 24px;">
           <i class="fas fa-building" style="color:var(--gold); font-size:1.5rem;"></i>
@@ -8523,13 +8651,13 @@ function projectsPage(properties: any[]): string {
       </div>
     </div>
   </section>`
-  return layout('Projects', content)
+  return layout('Projects', content, '', settings)
 }
 
 // ==========================================
 // CAREERS PAGE
 // ==========================================
-function careersPage(jobs: any[]): string {
+function careersPage(jobs: any[], settings: Record<string, string> = {}): string {
   const activeJobs = jobs.filter(j => j.is_active)
   const jobsHTML = activeJobs.length === 0
     ? `<div style="background:#fff; border-radius:8px; padding:28px 20px; border:1px solid #e8e8e4; text-align:center; color:#999;">
@@ -8696,13 +8824,13 @@ function careersPage(jobs: any[]): string {
   <style>
     @media (max-width:640px) { .career-form-grid { grid-template-columns:1fr !important; } }
   </style>`
-  return layout('Careers', content)
+  return layout('Careers', content, '', settings)
 }
 
 // ==========================================
 // JOB DETAIL PAGE (public)
 // ==========================================
-function jobDetailPage(job: any): string {
+function jobDetailPage(job: any, settings: Record<string, string> = {}): string {
   const reqLines = (job.requirements || '').split('\n').filter((l: string) => l.trim())
   const content = `
   <!-- Hero -->
@@ -8867,7 +8995,7 @@ function jobDetailPage(job: any): string {
   <style>
     @media (max-width:640px) { .apply-grid { grid-template-columns:1fr !important; } }
   </style>`
-  return layout(`${job.title} — Careers`, content)
+  return layout(`${job.title} — Careers`, content, '', settings)
 }
 
 // ==========================================
@@ -9811,7 +9939,8 @@ function findMyHomePage(settings: Record<string, string> = {}, errorMsg: string 
   return layout('Find My Next Home', content, '', settings, { path: '/find-my-home', description: 'Tell Purecrest what property you want to buy, rent, or short let, in which city, and our experts will personally match you with the right home in Nigeria.', keywords: 'find property Nigeria, property request, buy property Abuja, rent apartment Lagos, personalised property search, real estate matching Nigeria' })
 }
 
-function findMyHomeSuccessPage(): string {
+function findMyHomeSuccessPage(settings: Record<string, string> = {}): string {
+  const { showProperties, showListings } = getPublicSectionToggles(settings)
   const content = `
   <div class="max-w-2xl mx-auto px-4 py-20 text-center">
     <div class="w-20 h-20 rounded-full flex items-center justify-center mx-auto mb-6" style="background: linear-gradient(135deg, var(--gold) 0%, var(--gold-dark) 100%);">
@@ -9822,10 +9951,10 @@ function findMyHomeSuccessPage(): string {
     <p class="text-gray-500 mb-8">Our property experts will review your request and reach out to you shortly with matching options.</p>
     <div class="flex flex-wrap gap-4 justify-center">
       <a href="/" class="btn-gold text-white px-8 py-3 rounded-xl font-semibold">Back to Home</a>
-      <a href="/properties" class="btn-navy text-white px-8 py-3 rounded-xl font-semibold">Browse Properties</a>
+      ${(showProperties || showListings) ? `<a href="${showProperties ? '/properties' : '/listings'}" class="btn-navy text-white px-8 py-3 rounded-xl font-semibold">Browse Properties</a>` : ''}
     </div>
   </div>`
-  return layout('Request Received', content)
+  return layout('Request Received', content, '', settings)
 }
 
 function adminPropertyRequestsPage(requests: any[]): string {
@@ -9866,7 +9995,8 @@ function adminPropertyRequestsPage(requests: any[]): string {
   return adminLayout('Property Requests', content, 'property-requests')
 }
 
-function submitPropertySuccessPage(): string {
+function submitPropertySuccessPage(settings: Record<string, string> = {}): string {
+  const { showProperties, showListings } = getPublicSectionToggles(settings)
   const content = `
   <div class="max-w-2xl mx-auto px-4 py-20 text-center">
     <div class="w-20 h-20 rounded-full flex items-center justify-center mx-auto mb-6" style="background: linear-gradient(135deg, var(--gold) 0%, var(--gold-dark) 100%);">
@@ -9877,10 +10007,10 @@ function submitPropertySuccessPage(): string {
     <p class="text-gray-500 mb-8">Our team will review your listing within <strong>24–48 hours</strong>. If approved, it will appear on our platform. We may contact you for additional information or photos.</p>
     <div class="flex flex-wrap gap-4 justify-center">
       <a href="/" class="btn-gold text-white px-8 py-3 rounded-xl font-semibold">Back to Home</a>
-      <a href="/properties" class="btn-navy text-white px-8 py-3 rounded-xl font-semibold">Browse Properties</a>
+      ${(showProperties || showListings) ? `<a href="${showProperties ? '/properties' : '/listings'}" class="btn-navy text-white px-8 py-3 rounded-xl font-semibold">Browse Properties</a>` : ''}
     </div>
   </div>`
-  return layout('Submission Received', content)
+  return layout('Submission Received', content, '', settings)
 }
 
 // ==========================================
@@ -10149,7 +10279,7 @@ function adminSubmissionDetailPage(s: any): string {
 // ==========================================
 // GALLERY PAGE (PUBLIC)
 // ==========================================
-function galleryPage(images: any[], videos: any[]): string {
+function galleryPage(images: any[], videos: any[], settings: Record<string, string> = {}): string {
   const allItems = [...images, ...videos]
   const categories = ['all', ...new Set(allItems.map(i => i.category || 'general'))]
 
@@ -10335,10 +10465,11 @@ function galleryPage(images: any[], videos: any[]): string {
     });
   </script>`
 
-  return layout('Gallery', content)
+  return layout('Gallery', content, '', settings)
 }
 
-function notFoundPage(): string {
+function notFoundPage(settings: Record<string, string> = {}): string {
+  const { showProperties, showListings, showShortlets } = getPublicSectionToggles(settings)
   const content = `
   <section style="background:linear-gradient(135deg,var(--forest) 0%,#0B1F3A 100%); min-height:70vh; display:flex; align-items:center; justify-content:center; padding:80px 24px; position:relative; overflow:hidden;">
     <div style="position:absolute; inset:0; opacity:0.04; background-image:linear-gradient(rgba(201,168,76,0.8) 1px, transparent 1px),linear-gradient(90deg,rgba(201,168,76,0.8) 1px,transparent 1px); background-size:48px 48px; pointer-events:none;"></div>
@@ -10353,18 +10484,25 @@ function notFoundPage(): string {
       <p style="font-family:'Plus Jakarta Sans',sans-serif; font-size:0.95rem; color:rgba(255,255,255,0.65); line-height:1.75; margin-bottom:40px; max-width:420px; margin-left:auto; margin-right:auto;">The page or property you are looking for may have been moved, removed, or the URL may be incorrect.</p>
       <div style="display:flex; gap:14px; justify-content:center; flex-wrap:wrap;">
         <a href="/" style="display:inline-flex; align-items:center; gap:8px; padding:13px 28px; background:var(--gold); color:#1a1a1a; border-radius:6px; font-family:'Plus Jakarta Sans',sans-serif; font-size:0.875rem; font-weight:700; text-decoration:none; transition:opacity 0.2s;" onmouseover="this.style.opacity='0.88'" onmouseout="this.style.opacity='1'">Back to Home <i class="fas fa-home" style="font-size:0.8rem;"></i></a>
-        <a href="/properties" style="display:inline-flex; align-items:center; gap:8px; padding:13px 28px; background:transparent; color:rgba(255,255,255,0.85); border:1.5px solid rgba(255,255,255,0.3); border-radius:6px; font-family:'Plus Jakarta Sans',sans-serif; font-size:0.875rem; font-weight:600; text-decoration:none; transition:all 0.2s;" onmouseover="this.style.borderColor='rgba(255,255,255,0.7)'; this.style.color='#fff'" onmouseout="this.style.borderColor='rgba(255,255,255,0.3)'; this.style.color='rgba(255,255,255,0.85)'">Browse Properties</a>
+        ${showProperties ? `<a href="/properties" style="display:inline-flex; align-items:center; gap:8px; padding:13px 28px; background:transparent; color:rgba(255,255,255,0.85); border:1.5px solid rgba(255,255,255,0.3); border-radius:6px; font-family:'Plus Jakarta Sans',sans-serif; font-size:0.875rem; font-weight:600; text-decoration:none; transition:all 0.2s;" onmouseover="this.style.borderColor='rgba(255,255,255,0.7)'; this.style.color='#fff'" onmouseout="this.style.borderColor='rgba(255,255,255,0.3)'; this.style.color='rgba(255,255,255,0.85)'">Browse Properties</a>` : ''}
         <a href="/contact" style="display:inline-flex; align-items:center; gap:8px; padding:13px 28px; background:transparent; color:rgba(255,255,255,0.85); border:1.5px solid rgba(255,255,255,0.3); border-radius:6px; font-family:'Plus Jakarta Sans',sans-serif; font-size:0.875rem; font-weight:600; text-decoration:none; transition:all 0.2s;" onmouseover="this.style.borderColor='rgba(255,255,255,0.7)'; this.style.color='#fff'" onmouseout="this.style.borderColor='rgba(255,255,255,0.3)'; this.style.color='rgba(255,255,255,0.85)'">Contact Us</a>
       </div>
       <div style="margin-top:48px; padding-top:32px; border-top:1px solid rgba(255,255,255,0.1);">
         <p style="font-family:'Plus Jakarta Sans',sans-serif; font-size:0.8rem; color:rgba(255,255,255,0.4); margin-bottom:16px;">Or explore our services:</p>
         <div style="display:flex; gap:10px; justify-content:center; flex-wrap:wrap;">
-          ${[['Hospitality','/hospitality'],['Properties','/properties'],['Technology','/technology'],['Blog','/blog']].map(([label,href])=>`<a href="${href}" style="display:inline-block; padding:6px 16px; background:rgba(255,255,255,0.06); border:1px solid rgba(255,255,255,0.12); border-radius:50px; font-family:'Plus Jakarta Sans',sans-serif; font-size:0.78rem; color:rgba(255,255,255,0.7); text-decoration:none; transition:all 0.2s;" onmouseover="this.style.background='rgba(201,168,76,0.15)'; this.style.borderColor='rgba(201,168,76,0.4)'; this.style.color='var(--gold)'" onmouseout="this.style.background='rgba(255,255,255,0.06)'; this.style.borderColor='rgba(255,255,255,0.12)'; this.style.color='rgba(255,255,255,0.7)'">${label}</a>`).join('')}
+          ${[
+            ['Hospitality','/hospitality'],
+            ...(showProperties ? [['Properties','/properties']] : []),
+            ...(showListings ? [['Listings','/listings']] : []),
+            ...(showShortlets ? [['Short Lets','/shortlets']] : []),
+            ['Technology','/technology'],
+            ['Blog','/blog']
+          ].map(([label,href])=>`<a href="${href}" style="display:inline-block; padding:6px 16px; background:rgba(255,255,255,0.06); border:1px solid rgba(255,255,255,0.12); border-radius:50px; font-family:'Plus Jakarta Sans',sans-serif; font-size:0.78rem; color:rgba(255,255,255,0.7); text-decoration:none; transition:all 0.2s;" onmouseover="this.style.background='rgba(201,168,76,0.15)'; this.style.borderColor='rgba(201,168,76,0.4)'; this.style.color='var(--gold)'" onmouseout="this.style.background='rgba(255,255,255,0.06)'; this.style.borderColor='rgba(255,255,255,0.12)'; this.style.color='rgba(255,255,255,0.7)'">${label}</a>`).join('')}
         </div>
       </div>
     </div>
   </section>`
-  return layout('Page Not Found | Purecrest', content)
+  return layout('Page Not Found | Purecrest', content, '', settings)
 }
 
 // ==========================================
@@ -10627,6 +10765,55 @@ function adminDashboardPage(
       </a>
     </div>
   </div>
+
+  <!-- PUBLIC HEADER & PAGE VISIBILITY TOGGLE LIST -->
+  ${(() => {
+    const toggles = getPublicSectionToggles(settings)
+    const navItems = [
+      { key: 'nav_show_properties', label: 'Properties', path: '/properties', icon: 'fa-building', desc: 'Header link, Properties page, quick search & cross-page links', active: toggles.showProperties },
+      { key: 'nav_show_listings', label: 'Listings', path: '/listings', icon: 'fa-list-ul', desc: 'Header link, Listings page & directory links', active: toggles.showListings },
+      { key: 'nav_show_shortlets', label: 'Short Lets', path: '/shortlets', icon: 'fa-bed', desc: 'Header link, Short Lets page, footer & Hospitality page links', active: toggles.showShortlets },
+    ]
+    return `
+  <div id="navVisibilityCard" class="bg-white rounded-xl border border-slate-200/80 overflow-hidden mb-5">
+    <div class="px-5 py-3.5 border-b border-slate-100 flex flex-wrap items-center justify-between gap-3 bg-slate-50/70">
+      <div>
+        <h2 class="font-bold text-slate-800 text-sm flex items-center gap-2"><i class="fas fa-sliders-h text-amber-600"></i> Header &amp; Pages Visibility Toggle List</h2>
+        <p class="text-xs text-slate-500 mt-0.5">Hidden by default. Toggle on any item below to activate it in the header, its dedicated page, and other pages.</p>
+      </div>
+      <div class="flex items-center gap-2">
+        <button type="button" onclick="toggleAllNavSections(true)" class="px-3 py-1.5 rounded-lg text-xs font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200 hover:bg-emerald-100 cursor-pointer">Activate All</button>
+        <button type="button" onclick="toggleAllNavSections(false)" class="px-3 py-1.5 rounded-lg text-xs font-semibold bg-slate-100 text-slate-700 border border-slate-200 hover:bg-slate-200 cursor-pointer">Hide All</button>
+      </div>
+    </div>
+    <div id="navTogglesStatus" class="hidden mx-5 mt-3 text-xs font-medium rounded-lg px-3 py-2"></div>
+    <div id="navVisibilityToggleList" class="divide-y divide-slate-100">
+      ${navItems.map(item => `
+      <div class="px-5 py-3.5 flex items-center justify-between gap-4 hover:bg-slate-50/70 transition-colors" data-nav-row="${item.key}">
+        <div class="flex items-center gap-3 min-w-0">
+          <div class="w-9 h-9 rounded-lg flex items-center justify-center flex-shrink-0 ${item.active ? 'bg-emerald-50 text-emerald-700 border border-emerald-200' : 'bg-slate-100 text-slate-500 border border-slate-200'}" data-nav-icon="${item.key}">
+            <i class="fas ${item.icon} text-sm"></i>
+          </div>
+          <div class="min-w-0">
+            <div class="flex items-center gap-2 flex-wrap">
+              <span class="text-sm font-bold text-slate-800">${item.label}</span>
+              <code class="text-[11px] font-mono px-1.5 py-0.5 rounded bg-slate-100 text-slate-600">${item.path}</code>
+              <span data-nav-badge="${item.key}" class="text-[11px] font-semibold px-2 py-0.5 rounded-full ${item.active ? 'bg-emerald-100 text-emerald-700' : 'bg-slate-200 text-slate-600'}">${item.active ? 'Active' : 'Hidden'}</span>
+            </div>
+            <p class="text-xs text-slate-500 mt-0.5 truncate">${item.desc}</p>
+          </div>
+        </div>
+        <div class="flex items-center gap-3 flex-shrink-0">
+          <a href="${item.path}" target="_blank" rel="noopener" data-nav-open="${item.key}" class="text-xs font-semibold text-blue-600 hover:underline ${item.active ? '' : 'hidden'}">Preview <i class="fas fa-external-link-alt text-[10px]"></i></a>
+          <label class="relative inline-flex items-center cursor-pointer" aria-label="Toggle ${item.label} display">
+            <input type="checkbox" role="switch" class="sr-only peer" data-nav-toggle="${item.key}" ${item.active ? 'checked' : ''} onchange="toggleNavSection('${item.key}', this)" />
+            <div class="w-11 h-6 bg-slate-300 peer-focus:outline-none rounded-full peer peer-checked:bg-emerald-600 after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:after:translate-x-5 shadow-inner"></div>
+          </label>
+        </div>
+      </div>`).join('')}
+    </div>
+  </div>`
+  })()}
 
   <!-- Primary KPIs -->
   <div class="grid grid-cols-2 md:grid-cols-4 gap-3 mb-3">
@@ -11475,6 +11662,94 @@ function adminDashboardPage(
       if (t2) t2.value = 'Check Dates & Rates';
       if (u2) u2.value = '';
       window.saveDashShortletCta();
+    };
+
+    function applyNavToggleUi(toggles) {
+      if (!toggles) return;
+      Object.keys(toggles).forEach(function(key) {
+        var on = toggles[key] === '1';
+        var cb = document.querySelector('[data-nav-toggle="' + key + '"]');
+        var badge = document.querySelector('[data-nav-badge="' + key + '"]');
+        var icon = document.querySelector('[data-nav-icon="' + key + '"]');
+        var openLink = document.querySelector('[data-nav-open="' + key + '"]');
+        if (cb) cb.checked = on;
+        if (badge) {
+          badge.textContent = on ? 'Active' : 'Hidden';
+          badge.className = 'text-[11px] font-semibold px-2 py-0.5 rounded-full ' + (on ? 'bg-emerald-100 text-emerald-700' : 'bg-slate-200 text-slate-600');
+        }
+        if (icon) {
+          var iconBase = icon.querySelector('i') ? icon.querySelector('i').className : 'fas fa-globe text-sm';
+          icon.className = 'w-9 h-9 rounded-lg flex items-center justify-center flex-shrink-0 ' + (on ? 'bg-emerald-50 text-emerald-700 border border-emerald-200' : 'bg-slate-100 text-slate-500 border border-slate-200');
+          if (icon.querySelector('i')) icon.querySelector('i').className = iconBase;
+        }
+        if (openLink) {
+          if (on) openLink.classList.remove('hidden');
+          else openLink.classList.add('hidden');
+        }
+      });
+    }
+
+    function showNavToggleStatus(ok, msg) {
+      var el = document.getElementById('navTogglesStatus');
+      if (!el) return;
+      el.className = ok
+        ? 'mx-5 mt-3 text-xs font-medium rounded-lg px-3 py-2 bg-emerald-50 text-emerald-700 border border-emerald-200'
+        : 'mx-5 mt-3 text-xs font-medium rounded-lg px-3 py-2 bg-red-50 text-red-700 border border-red-200';
+      el.textContent = msg;
+      el.classList.remove('hidden');
+      clearTimeout(window.__navStatusTimer);
+      window.__navStatusTimer = setTimeout(function() { el.classList.add('hidden'); }, 4500);
+    }
+
+    window.toggleNavSection = async function(key, inputEl) {
+      var enabled = !!(inputEl && inputEl.checked);
+      if (inputEl) inputEl.disabled = true;
+      try {
+        var res = await fetch('/api/admin/nav-toggles', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          credentials: 'same-origin',
+          body: JSON.stringify({ key: key, enabled: enabled })
+        });
+        var data = await parseDashJson(res);
+        if (res.ok && data.success) {
+          applyNavToggleUi(data.toggles);
+          showNavToggleStatus(true, (key === 'nav_show_properties' ? 'Properties' : (key === 'nav_show_listings' ? 'Listings' : 'Short Lets')) + (enabled ? ' activated across header & pages.' : ' hidden from header & pages.'));
+        } else {
+          if (inputEl) inputEl.checked = !enabled;
+          showNavToggleStatus(false, data.error || 'Could not update visibility.');
+        }
+      } catch (e) {
+        if (inputEl) inputEl.checked = !enabled;
+        showNavToggleStatus(false, 'Network error updating visibility.');
+      }
+      if (inputEl) inputEl.disabled = false;
+    };
+
+    window.toggleAllNavSections = async function(enabled) {
+      try {
+        var res = await fetch('/api/admin/nav-toggles', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          credentials: 'same-origin',
+          body: JSON.stringify({
+            toggles: {
+              nav_show_properties: enabled,
+              nav_show_listings: enabled,
+              nav_show_shortlets: enabled
+            }
+          })
+        });
+        var data = await parseDashJson(res);
+        if (res.ok && data.success) {
+          applyNavToggleUi(data.toggles);
+          showNavToggleStatus(true, enabled ? 'Properties, Listings, and Short Lets activated across site.' : 'Properties, Listings, and Short Lets hidden from header & pages.');
+        } else {
+          showNavToggleStatus(false, data.error || 'Could not update visibility.');
+        }
+      } catch (e) {
+        showNavToggleStatus(false, 'Network error updating visibility.');
+      }
     };
 
     renderDashShortlets();
