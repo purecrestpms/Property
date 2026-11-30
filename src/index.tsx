@@ -552,6 +552,53 @@ app.post('/api/pms-demo', async (c) => {
   }
 })
 
+// ========== DIRECT BOOKING WEBSITE PAGE & API ==========
+app.get('/booking-website', async (c) => {
+  const settings = await getSiteSettings(c.env.DB)
+  return c.html(bookingWebsitePage(settings))
+})
+app.get('/get-booking-website', (c) => c.redirect('/booking-website', 301))
+
+app.post('/api/booking-website', async (c) => {
+  const db = c.env.DB
+  try {
+    const body = await c.req.json() as any
+    const fullName = String(body.full_name || '').trim()
+    const phone = String(body.phone || '').trim()
+    const email = String(body.email || '').trim()
+    const propertyName = String(body.property_name || '').trim()
+    const propertyType = String(body.property_type || '').trim()
+    const roomScale = String(body.room_scale || '').trim()
+    const location = String(body.location || '').trim()
+    const websiteStatus = String(body.website_status || '').trim()
+    const timeline = String(body.timeline || '').trim()
+    const notes = String(body.notes || '').trim()
+
+    if (!fullName || !phone || !propertyName || !roomScale || !location) {
+      return c.json({ success: false, error: 'Please fill in your name, phone number, property name, unit count, and location.' }, 400)
+    }
+
+    const detailedMessage = [
+      'DIRECT BOOKING WEBSITE REQUEST',
+      `Property / Brand Name: ${propertyName}`,
+      `Property Category: ${propertyType || 'Not specified'}`,
+      `Rooms / Units Scale: ${roomScale}`,
+      `Location: ${location}`,
+      `Current Website Status: ${websiteStatus || 'Not specified'}`,
+      `Preferred Launch Timeline: ${timeline || 'Not specified'}`,
+      notes ? `Project Notes: ${notes}` : '',
+    ].filter(Boolean).join('\n')
+
+    await db.prepare(
+      `INSERT INTO inquiries (property_id, property_listing_id, full_name, phone, email, message, inquiry_type) VALUES (?,?,?,?,?,?,?)`
+    ).bind(null, 'BOOKING-WEBSITE', fullName, phone, email, detailedMessage, 'booking_website').run()
+
+    return c.json({ success: true })
+  } catch (e: any) {
+    return c.json({ success: false, error: 'Failed to submit booking website request. Please try again.' }, 500)
+  }
+})
+
 // ========== PROJECTS PAGE ==========
 app.get('/projects', async (c) => {
   const db = c.env.DB
@@ -3895,6 +3942,7 @@ ${content}
             ['Property Development','/property'],
             ['Real Estate Sales & Leasing','/property'],
             ['Purecrest PMS Demo','/pms-demo'],
+            ['Direct Booking Websites','/booking-website'],
             ['Technology Solutions','/technology'],
           ].map(([label,href])=>`<li style="margin-bottom:10px;"><a href="${href}" style="color:#8a9688;font-size:0.875rem;font-family:'Plus Jakarta Sans',sans-serif;text-decoration:none;transition:color 0.2s;" onmouseover="this.style.color='var(--gold)'" onmouseout="this.style.color='#8a9688'">${label}</a></li>`).join('')}
         </ul>
@@ -4486,6 +4534,50 @@ function homePage(featured: any[], recent: any[], settings: Record<string, strin
         <div class="lg:col-span-6">
           <div class="rounded-2xl overflow-hidden border border-[#C9A84C]/30 bg-[#09182E] shadow-2xl">
             <img src="/assets/aistudio/765A8E25-3D1A-49A2-A568-AFBDD34B88E0_82913bb1.png" alt="Purecrest PMS Hotel &amp; Property Management Dashboard" class="w-full h-auto block" />
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- GET A DIRECT BOOKING WEBSITE MARKETING SECTION -->
+  <section id="booking-website" style="background:var(--cream); padding:82px 0; border-bottom:1px solid #e6e0d4;">
+    <div class="max-w-7xl mx-auto px-6">
+      <div class="grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-12 items-center">
+        <div class="lg:col-span-6 order-2 lg:order-1">
+          <div class="rounded-2xl overflow-hidden border border-[#dcd6c8] bg-[#051C12] shadow-xl">
+            <img src="/assets/images/booking_website_screen_1795997843215.jpg" referrerpolicy="no-referrer" alt="Luxury hotel booking website on laptop screen displaying live room rates and a Book Now button" class="w-full h-auto block" />
+          </div>
+        </div>
+        <div class="lg:col-span-6 order-1 lg:order-2">
+          <p style="font-family:'Plus Jakarta Sans',sans-serif; font-size:0.72rem; font-weight:700; letter-spacing:0.18em; text-transform:uppercase; color:var(--gold-dark); margin-bottom:12px;">
+            Direct Booking Websites
+          </p>
+          <h2 style="font-family:'DM Serif Display',serif; font-size:clamp(2rem,3.8vw,3rem); line-height:1.1; color:var(--forest); margin:0 0 18px; font-weight:400; text-wrap:balance;">
+            Get a Booking Website That Converts Guests Directly
+          </h2>
+          <p style="font-family:'Plus Jakarta Sans',sans-serif; font-size:0.96rem; line-height:1.8; color:#4b5563; margin:0 0 26px; max-width:560px;">
+            Give your hotel, serviced apartments, or short-let portfolio a fast branded website with an instant Book Now engine. Showcase room galleries, live dates, transparent nightly rates, and direct online payments without relying solely on third-party commissions.
+          </p>
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 mb-8">
+            ${[
+              ['fa-calendar-check', 'Instant "Book Now" Guest Checkout'],
+              ['fa-mobile-alt', 'Mobile-First Room & Suite Showcase'],
+              ['fa-credit-card', 'Direct Online & Transfer Payments'],
+              ['fa-sync-alt', 'Live Calendar & Purecrest PMS Sync'],
+            ].map(([ic, txt]) => `
+            <div class="flex items-center gap-2.5 text-xs text-[#1f2937] font-medium">
+              <span class="w-7 h-7 rounded-md bg-[#051C12]/8 border border-[#C9A84C]/40 text-[#9c7d2c] flex items-center justify-center flex-shrink-0"><i class="fas ${ic}"></i></span>
+              <span>${txt}</span>
+            </div>`).join('')}
+          </div>
+          <div class="flex flex-wrap items-center gap-3.5">
+            <a href="/booking-website" class="btn-primary whitespace-nowrap shrink-0">
+              Get a Booking Website <i class="fas fa-arrow-right text-xs"></i>
+            </a>
+            <a href="/contact?service=booking-website" class="whitespace-nowrap shrink-0 inline-flex items-center gap-2 px-6 py-3 rounded-lg border border-[#051C12]/30 text-[#051C12] hover:border-[#C9A84C] hover:text-[#9c7d2c] transition-colors text-sm font-semibold" style="text-decoration:none;">
+              Contact Us
+            </a>
           </div>
         </div>
       </div>
@@ -6905,6 +6997,7 @@ function contactPage(settings: Record<string, string> = {}): string {
               <select id="contactSubject" style="width:100%; padding:12px 14px; border:1.5px solid #e2e8f0; border-radius:6px; font-family:'Plus Jakarta Sans',sans-serif; font-size:0.875rem; outline:none; background:#fff;">
                 <option value="general">General Enquiry</option>
                 <option value="pms">Purecrest PMS Demo &amp; Software</option>
+                <option value="booking-website">Direct Booking Website</option>
                 <option value="buy">I want to Buy</option>
                 <option value="rent">I want to Rent</option>
                 <option value="shortlet">Short Let / Hospitality</option>
@@ -6935,6 +7028,8 @@ function contactPage(settings: Record<string, string> = {}): string {
                 var subjEl = document.getElementById('contactSubject');
                 if (subjEl && (svc === 'pms' || svc === 'hospitality-software')) {
                   subjEl.value = 'pms';
+                } else if (subjEl && svc === 'booking-website') {
+                  subjEl.value = 'booking-website';
                 }
               } catch(_) {}
             })();
@@ -7189,6 +7284,218 @@ function pmsDemoPage(settings: Record<string, string> = {}): string {
     })();
   </script>`
   return layout('Get Purecrest PMS | Request Demo', content, '', settings)
+}
+
+// ==========================================
+// DEDICATED DIRECT BOOKING WEBSITE PAGE
+// ==========================================
+function bookingWebsitePage(settings: Record<string, string> = {}): string {
+  const waNum = settings.whatsapp_number || '+2349130403970'
+  const waDigits = waNum.replace(/[^0-9]/g, '') || '2349130403970'
+  const content = `
+  <section style="background:linear-gradient(135deg, #051C12 0%, #0A2E1E 55%, #0B1F3A 100%); padding:72px 0 64px; border-bottom:1px solid rgba(201,168,76,0.22);">
+    <div class="max-w-6xl mx-auto px-6 text-center">
+      <p style="font-family:'Plus Jakarta Sans',sans-serif; font-size:0.72rem; font-weight:700; letter-spacing:0.2em; text-transform:uppercase; color:var(--gold); margin-bottom:12px;">Direct Booking Websites · Hotels &amp; Short-Lets</p>
+      <h1 style="font-family:'DM Serif Display',serif; font-size:clamp(2.1rem,4.4vw,3.4rem); color:#fff; font-weight:400; margin:0 0 16px; line-height:1.1; text-wrap:balance;">
+        Get a Direct Booking Website for Your Property
+      </h1>
+      <p style="font-family:'Plus Jakarta Sans',sans-serif; font-size:1rem; color:rgba(255,255,255,0.78); max-width:650px; margin:0 auto; line-height:1.75;">
+        Convert website visitors into confirmed reservations with an instant Book Now experience, live room availability, direct guest payments, and full calendar sync.
+      </p>
+    </div>
+  </section>
+
+  <section style="background:var(--cream); padding:64px 0 84px;">
+    <div class="max-w-7xl mx-auto px-6">
+      <div class="grid grid-cols-1 lg:grid-cols-12 gap-10 items-start">
+        <!-- Left: Book Now Screen Showcase & Deliverables -->
+        <div class="lg:col-span-5 space-y-6">
+          <div class="rounded-2xl overflow-hidden border border-[#dfd9cc] bg-[#051C12] shadow-lg">
+            <img src="/assets/images/booking_website_screen_1795997843215.jpg" referrerpolicy="no-referrer" alt="Hospitality booking website displaying live room rates and a Book Now button on screen" class="w-full h-auto block" />
+          </div>
+
+          <div class="bg-white rounded-2xl p-6 border border-[#e5e0d4] shadow-sm space-y-4">
+            <h2 style="font-family:'DM Serif Display',serif; font-size:1.45rem; color:var(--forest); margin:0; font-weight:400;">What Your Booking Website Includes</h2>
+            <div class="space-y-3">
+              ${[
+                ['01', 'Prominent "Book Now" Reservation Engine', 'Guests pick check-in and check-out dates, select rooms or apartments, and book in under two minutes.'],
+                ['02', 'Room Galleries, Amenities & Dynamic Rates', 'Clean property presentation with structured room listings, transparent nightly pricing, and guest capacity details.'],
+                ['03', 'Direct Payments & Instant Confirmation', 'Accept card payments, bank transfers, and WhatsApp booking confirmations with zero OTA commission on direct stays.'],
+                ['04', 'PMS & Channel Calendar Synchronization', 'Connect directly with Purecrest PMS, Airbnb, and Booking.com calendars so availability stays accurate everywhere.'],
+              ].map(([num, ttl, desc]) => `
+              <div class="flex items-start gap-3">
+                <span class="text-xs font-bold text-[#A8883A] pt-0.5 tabular-nums">${num}.</span>
+                <div>
+                  <p class="text-sm font-bold text-[#051C12] m-0">${ttl}</p>
+                  <p class="text-xs text-gray-600 mt-0.5 leading-relaxed">${desc}</p>
+                </div>
+              </div>`).join('')}
+            </div>
+            <div class="pt-4 border-t border-gray-100 flex flex-wrap items-center justify-between gap-3">
+              <a href="/contact?service=booking-website" class="text-xs font-bold text-[#051C12] hover:text-[#A8883A]" style="text-decoration:none;">
+                Have questions? Contact Us <i class="fas fa-arrow-right text-[10px] ml-1"></i>
+              </a>
+              <a href="https://wa.me/${waDigits}" target="_blank" rel="noopener noreferrer" class="text-xs font-bold text-emerald-700 hover:underline inline-flex items-center gap-1.5" style="text-decoration:none;">
+                <i class="fab fa-whatsapp"></i> Chat on WhatsApp
+              </a>
+            </div>
+          </div>
+        </div>
+
+        <!-- Right: Booking Website Project Request Form -->
+        <div class="lg:col-span-7">
+          <div class="bg-white rounded-2xl p-6 sm:p-8 border border-[#e5e0d4] shadow-md">
+            <h2 style="font-family:'DM Serif Display',serif; font-size:1.75rem; color:var(--forest); margin:0 0 6px; font-weight:400;">Request Your Booking Website</h2>
+            <p class="text-sm text-gray-600 mb-6">Share your property details and launch goals so our team can prepare a website proposal and live walkthrough.</p>
+
+            <form id="bookingWebsiteForm" class="space-y-4">
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                  <label for="bwName" class="block text-xs font-semibold text-gray-700 mb-1.5">Full Name *</label>
+                  <input type="text" id="bwName" required class="w-full px-3.5 py-2.5 rounded-lg border border-gray-300 bg-white text-sm focus:outline-none focus:border-[#C9A84C]" />
+                </div>
+                <div>
+                  <label for="bwPhone" class="block text-xs font-semibold text-gray-700 mb-1.5">Phone / WhatsApp Number *</label>
+                  <input type="tel" id="bwPhone" required class="w-full px-3.5 py-2.5 rounded-lg border border-gray-300 bg-white text-sm focus:outline-none focus:border-[#C9A84C]" />
+                </div>
+                <div>
+                  <label for="bwEmail" class="block text-xs font-semibold text-gray-700 mb-1.5">Email Address *</label>
+                  <input type="email" id="bwEmail" required class="w-full px-3.5 py-2.5 rounded-lg border border-gray-300 bg-white text-sm focus:outline-none focus:border-[#C9A84C]" />
+                </div>
+                <div>
+                  <label for="bwPropertyName" class="block text-xs font-semibold text-gray-700 mb-1.5">Property / Hospitality Brand Name *</label>
+                  <input type="text" id="bwPropertyName" required class="w-full px-3.5 py-2.5 rounded-lg border border-gray-300 bg-white text-sm focus:outline-none focus:border-[#C9A84C]" />
+                </div>
+                <div>
+                  <label for="bwPropertyType" class="block text-xs font-semibold text-gray-700 mb-1.5">Property Category *</label>
+                  <select id="bwPropertyType" required class="w-full px-3.5 py-2.5 rounded-lg border border-gray-300 bg-white text-sm focus:outline-none focus:border-[#C9A84C]">
+                    <option value="Hotel">Hotel</option>
+                    <option value="Serviced Apartments / Short-Lets">Serviced Apartments / Short-Lets</option>
+                    <option value="Boutique Hotel">Boutique Hotel</option>
+                    <option value="Resort / Villa">Resort / Villa</option>
+                    <option value="Multi-Property Brand">Multi-Property Brand</option>
+                  </select>
+                </div>
+                <div>
+                  <label for="bwRoomScale" class="block text-xs font-semibold text-gray-700 mb-1.5">Number of Rooms / Units *</label>
+                  <select id="bwRoomScale" required class="w-full px-3.5 py-2.5 rounded-lg border border-gray-300 bg-white text-sm focus:outline-none focus:border-[#C9A84C]">
+                    <option value="1 - 5 Units">1 – 5 Units</option>
+                    <option value="6 - 15 Rooms / Units">6 – 15 Rooms / Units</option>
+                    <option value="16 - 40 Rooms">16 – 40 Rooms</option>
+                    <option value="41+ Rooms">41+ Rooms</option>
+                  </select>
+                </div>
+                <div>
+                  <label for="bwLocation" class="block text-xs font-semibold text-gray-700 mb-1.5">Property Location (City, State / Country) *</label>
+                  <input type="text" id="bwLocation" required class="w-full px-3.5 py-2.5 rounded-lg border border-gray-300 bg-white text-sm focus:outline-none focus:border-[#C9A84C]" />
+                </div>
+                <div>
+                  <label for="bwWebsiteStatus" class="block text-xs font-semibold text-gray-700 mb-1.5">Current Website Status</label>
+                  <select id="bwWebsiteStatus" class="w-full px-3.5 py-2.5 rounded-lg border border-gray-300 bg-white text-sm focus:outline-none focus:border-[#C9A84C]">
+                    <option value="No Website Yet">No Website Yet</option>
+                    <option value="Existing Site Without Direct Booking">Existing Site Without Direct Booking</option>
+                    <option value="Website Needs Redesign">Website Needs Redesign</option>
+                    <option value="Instagram / OTA Channels Only">Instagram / OTA Channels Only</option>
+                  </select>
+                </div>
+                <div class="sm:col-span-2">
+                  <label for="bwTimeline" class="block text-xs font-semibold text-gray-700 mb-1.5">Preferred Launch Timeline</label>
+                  <select id="bwTimeline" class="w-full px-3.5 py-2.5 rounded-lg border border-gray-300 bg-white text-sm focus:outline-none focus:border-[#C9A84C]">
+                    <option value="Immediately (Within 2 Weeks)">Immediately (Within 2 Weeks)</option>
+                    <option value="Within 30 Days">Within 30 Days</option>
+                    <option value="1 - 3 Months">1 – 3 Months</option>
+                    <option value="Exploring Options">Exploring Options</option>
+                  </select>
+                </div>
+              </div>
+
+              <div>
+                <label for="bwNotes" class="block text-xs font-semibold text-gray-700 mb-1.5">Payment, Domain &amp; Booking Features Needed</label>
+                <textarea id="bwNotes" rows="3" class="w-full px-3.5 py-2.5 rounded-lg border border-gray-300 bg-white text-sm focus:outline-none focus:border-[#C9A84C] resize-none"></textarea>
+              </div>
+
+              <div id="bwError" class="hidden text-xs px-3.5 py-2.5 rounded-lg bg-red-50 text-red-700 border border-red-200 font-medium"></div>
+
+              <div class="pt-2 flex flex-wrap items-center justify-between gap-3">
+                <span class="text-xs text-gray-500">Includes Book Now setup, mobile design, and payment onboarding</span>
+                <button type="submit" id="bwSubmitBtn" class="btn-primary whitespace-nowrap shrink-0" style="border:none; cursor:pointer;">
+                  Request Booking Website <i class="fas fa-arrow-right text-xs"></i>
+                </button>
+              </div>
+            </form>
+
+            <div id="bwSuccess" class="hidden text-center py-8 space-y-4">
+              <div class="w-14 h-14 rounded-full bg-emerald-100 text-emerald-700 flex items-center justify-center mx-auto">
+                <i class="fas fa-check-circle text-2xl"></i>
+              </div>
+              <h3 style="font-family:'DM Serif Display',serif; font-size:1.65rem; color:var(--forest); margin:0;">Booking Website Request Received</h3>
+              <p class="text-sm text-gray-600 max-w-md mx-auto leading-relaxed">Thank you. Our hospitality web specialists have received your details and will reach out shortly with samples and next steps.</p>
+              <div class="flex flex-wrap justify-center gap-3 pt-2">
+                <a href="https://wa.me/${waDigits}" target="_blank" rel="noopener noreferrer" class="px-5 py-2.5 rounded-lg bg-[#25d366] text-white text-xs font-bold inline-flex items-center gap-2" style="text-decoration:none;">
+                  <i class="fab fa-whatsapp"></i> Message on WhatsApp
+                </a>
+                <a href="/contact?service=booking-website" class="px-5 py-2.5 rounded-lg border border-gray-300 text-xs font-semibold text-gray-700 hover:bg-gray-50" style="text-decoration:none;">
+                  Contact Page
+                </a>
+                <button type="button" onclick="resetBookingWebsiteForm()" class="px-5 py-2.5 rounded-lg border border-gray-300 text-xs font-semibold text-gray-700 hover:bg-gray-50 cursor-pointer">
+                  Submit Another Request
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+  <script>
+    (function() {
+      var form = document.getElementById('bookingWebsiteForm');
+      var okBox = document.getElementById('bwSuccess');
+      var errBox = document.getElementById('bwError');
+      if (form) {
+        form.addEventListener('submit', async function(e) {
+          e.preventDefault();
+          if (errBox) errBox.classList.add('hidden');
+          var btn = document.getElementById('bwSubmitBtn');
+          var orig = btn ? btn.innerHTML : '';
+          if (btn) { btn.disabled = true; btn.textContent = 'Submitting...'; }
+          try {
+            var res = await fetch('/api/booking-website', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                full_name: document.getElementById('bwName').value.trim(),
+                phone: document.getElementById('bwPhone').value.trim(),
+                email: document.getElementById('bwEmail').value.trim(),
+                property_name: document.getElementById('bwPropertyName').value.trim(),
+                property_type: document.getElementById('bwPropertyType').value,
+                room_scale: document.getElementById('bwRoomScale').value,
+                location: document.getElementById('bwLocation').value.trim(),
+                website_status: document.getElementById('bwWebsiteStatus').value,
+                timeline: document.getElementById('bwTimeline').value,
+                notes: document.getElementById('bwNotes').value.trim()
+              })
+            });
+            var data = await res.json();
+            if (data.success) {
+              form.classList.add('hidden');
+              if (okBox) okBox.classList.remove('hidden');
+            } else {
+              if (errBox) { errBox.textContent = data.error || 'Could not submit request.'; errBox.classList.remove('hidden'); }
+            }
+          } catch (_) {
+            if (errBox) { errBox.textContent = 'Network error. Please try again.'; errBox.classList.remove('hidden'); }
+          }
+          if (btn) { btn.disabled = false; btn.innerHTML = orig; }
+        });
+      }
+      window.resetBookingWebsiteForm = function() {
+        if (form) { form.reset(); form.classList.remove('hidden'); }
+        if (okBox) okBox.classList.add('hidden');
+      };
+    })();
+  </script>`
+  return layout('Get a Direct Booking Website | Purecrest', content, '', settings)
 }
 
 function privacyPage(settings: Record<string, string> = {}): string {
