@@ -4112,9 +4112,9 @@ function homePage(featured: any[], recent: any[], settings: Record<string, strin
 
   const content = `
   <!-- HERO SECTION: Hospitality & Property Management -->
-  <section class="hero-home-section" style="background:var(--forest); position:relative; overflow:hidden; min-height:560px; display:flex; align-items:center;">
+  <section class="hero-home-section" style="background:#141517; position:relative; overflow:hidden; min-height:520px; display:flex; align-items:center;">
     <img src="${escHtml(heroBg)}" alt="Purecrest Hospitality and Property Management" style="position:absolute; inset:0; width:100%; height:100%; object-fit:cover; object-position:center;" onerror="this.src='/assets/images/hero_purecrest_hospitality_1795928124148.jpg'" />
-    <div style="position:absolute; inset:0; background:linear-gradient(100deg, rgba(5,28,18,0.93) 0%, rgba(5,28,18,0.76) 52%, rgba(11,31,58,0.42) 100%);"></div>
+    <div style="position:absolute; inset:0; background:linear-gradient(95deg, rgba(16,17,19,0.80) 0%, rgba(16,17,19,0.52) 55%, rgba(16,17,19,0.18) 100%);"></div>
 
     <div class="max-w-7xl mx-auto px-6 w-full hero-home-inner" style="position:relative; z-index:2; padding-top:88px; padding-bottom:94px;">
       <div style="max-width:740px;">
@@ -4228,10 +4228,10 @@ function homePage(featured: any[], recent: any[], settings: Record<string, strin
             ['buy', 'For Sale'],
             ['rent', 'For Rent'],
           ].map(([key, lbl], i) => `
-          <button type="button" data-home-filter="${key}" onclick="filterHomeFeatured('${key}', this)" class="home-feat-tab whitespace-nowrap shrink-0 px-4 py-2 rounded-lg text-xs font-semibold transition-all cursor-pointer ${i === 0 ? 'bg-[#051C12] text-white' : 'bg-white text-gray-700 border border-[#dfdacf] hover:border-[#C9A84C]'}">${lbl}</button>`).join('')}
-          ${(showProperties || showListings) ? `<a href="${showProperties ? '/properties' : '/listings'}" class="whitespace-nowrap shrink-0 ml-1 px-3 py-2 text-xs font-bold text-[#051C12] hover:text-[#A8883A] inline-flex items-center gap-1.5" style="text-decoration:none;">
+          <button type="button" data-home-filter="${key}" onclick="filterHomeFeatured('${key}', this)" class="home-feat-tab whitespace-nowrap shrink-0 px-4 py-2 rounded-lg text-xs font-semibold transition-all cursor-pointer ${i === 0 ? 'bg-[#141517] text-white' : 'bg-white text-gray-700 border border-[#dfdacf] hover:border-[#C9A84C]'}">${lbl}</button>`).join('')}
+          ${(showProperties || showListings) ? `<a href="${showProperties ? '/properties' : '/listings'}" class="whitespace-nowrap shrink-0 ml-1 px-3 py-2 text-xs font-bold text-[#141517] hover:text-[#A8883A] inline-flex items-center gap-1.5" style="text-decoration:none;">
             ${showProperties ? 'All Properties' : 'All Listings'} <i class="fas fa-arrow-right text-[10px]"></i>
-          </a>` : (showShortlets ? `<a href="/shortlets" class="whitespace-nowrap shrink-0 ml-1 px-3 py-2 text-xs font-bold text-[#051C12] hover:text-[#A8883A] inline-flex items-center gap-1.5" style="text-decoration:none;">
+          </a>` : (showShortlets ? `<a href="/shortlets" class="whitespace-nowrap shrink-0 ml-1 px-3 py-2 text-xs font-bold text-[#141517] hover:text-[#A8883A] inline-flex items-center gap-1.5" style="text-decoration:none;">
             Short Lets <i class="fas fa-arrow-right text-[10px]"></i>
           </a>` : '')}
         </div>
@@ -4239,10 +4239,10 @@ function homePage(featured: any[], recent: any[], settings: Record<string, strin
 
       ${richgateProp ? `
       <!-- RICHGATE APARTMENTS ENUGU — FEATURED SHORTLET SPOTLIGHT -->
-      <div data-cat="short-let" class="prop-card-item mb-8 bg-white rounded-2xl border border-[#dfd9cc] overflow-hidden shadow-md">
+      <div data-cat="short-let" class="prop-card-item mb-8 bg-white rounded-2xl border border-[#e5e2da] overflow-hidden">
         <div class="grid grid-cols-1 lg:grid-cols-12">
           <!-- Left Interactive Image Slideshow & Tag -->
-          <div id="richgateHeroSlider" class="lg:col-span-6 relative min-h-[320px] lg:min-h-[420px] bg-[#051C12] overflow-hidden select-none group">
+          <div id="richgateHeroSlider" class="lg:col-span-6 relative min-h-[320px] lg:min-h-[420px] bg-[#161719] overflow-hidden select-none group">
             <a href="/property/${escHtml(richgateProp.listing_id)}" aria-label="View ${escHtml(richgateProp.title)} gallery" class="block w-full h-full min-h-[320px] lg:min-h-[420px] relative" style="text-decoration:none;">
               ${richgateSlideImgs.map((imgUrl: string, idx: number) => `
               <img
@@ -4254,22 +4254,22 @@ function homePage(featured: any[], recent: any[], settings: Record<string, strin
                 ${idx > 1 ? 'loading="lazy"' : ''}
               />`).join('')}
             </a>
-            <div style="position:absolute; inset:0; background:linear-gradient(to top, rgba(5,28,18,0.88) 0%, rgba(5,28,18,0.2) 48%, rgba(5,28,18,0.12) 100%); pointer-events:none; z-index:2;"></div>
+            <div style="position:absolute; inset:0; background:linear-gradient(to top, rgba(16,17,19,0.82) 0%, rgba(16,17,19,0.18) 48%, rgba(16,17,19,0.10) 100%); pointer-events:none; z-index:2;"></div>
 
             <div style="position:absolute; top:16px; left:16px; right:16px; display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap; pointer-events:none; z-index:3;">
               <div style="display:flex; gap:8px; flex-wrap:wrap;">
-                <span style="background:var(--gold); color:#051C12; font-family:'Plus Jakarta Sans',sans-serif; font-size:0.68rem; font-weight:700; letter-spacing:0.08em; text-transform:uppercase; padding:5px 11px; border-radius:4px;">Featured Shortlet</span>
-                <span style="background:rgba(5,28,18,0.88); color:#fff; font-family:'Plus Jakarta Sans',sans-serif; font-size:0.68rem; font-weight:600; padding:5px 11px; border-radius:4px;">${escHtml((richgateProp.area || 'Thinkers Corner') + ' · ' + (richgateProp.city || 'Enugu'))}</span>
+                <span style="background:var(--gold); color:#141517; font-family:'Plus Jakarta Sans',sans-serif; font-size:0.68rem; font-weight:700; letter-spacing:0.08em; text-transform:uppercase; padding:5px 11px; border-radius:4px;">Featured Shortlet</span>
+                <span style="background:rgba(16,17,19,0.78); color:#fff; font-family:'Plus Jakarta Sans',sans-serif; font-size:0.68rem; font-weight:600; padding:5px 11px; border-radius:4px;">${escHtml((richgateProp.area || 'Thinkers Corner') + ' · ' + (richgateProp.city || 'Enugu'))}</span>
               </div>
               ${richgateSlideImgs.length > 1 ? `
-              <span id="richgateSlideCounter" style="background:rgba(5,28,18,0.86); border:1px solid rgba(255,255,255,0.18); color:#fff; font-family:'Plus Jakarta Sans',sans-serif; font-size:0.68rem; font-weight:700; padding:4px 10px; border-radius:4px;" class="tabular-nums">1 / ${richgateSlideImgs.length}</span>` : ''}
+              <span id="richgateSlideCounter" style="background:rgba(16,17,19,0.78); border:1px solid rgba(255,255,255,0.18); color:#fff; font-family:'Plus Jakarta Sans',sans-serif; font-size:0.68rem; font-weight:700; padding:4px 10px; border-radius:4px;" class="tabular-nums">1 / ${richgateSlideImgs.length}</span>` : ''}
             </div>
 
             ${richgateSlideImgs.length > 1 ? `
-            <button type="button" onclick="prevRichgateSlide(event)" aria-label="Previous Richgate photo" style="position:absolute; left:14px; top:50%; transform:translateY(-50%); z-index:4; width:38px; height:38px; border-radius:8px; background:rgba(5,28,18,0.78); border:1px solid rgba(255,255,255,0.22); color:#fff; display:flex; align-items:center; justify-content:center; cursor:pointer; transition:background 0.2s, border-color 0.2s;" onmouseover="this.style.background='#C9A84C'; this.style.color='#051C12'; this.style.borderColor='#C9A84C';" onmouseout="this.style.background='rgba(5,28,18,0.78)'; this.style.color='#fff'; this.style.borderColor='rgba(255,255,255,0.22)';">
+            <button type="button" onclick="prevRichgateSlide(event)" aria-label="Previous Richgate photo" style="position:absolute; left:14px; top:50%; transform:translateY(-50%); z-index:4; width:38px; height:38px; border-radius:8px; background:rgba(16,17,19,0.72); border:1px solid rgba(255,255,255,0.22); color:#fff; display:flex; align-items:center; justify-content:center; cursor:pointer; transition:background 0.2s, border-color 0.2s;" onmouseover="this.style.background='#C9A84C'; this.style.color='#141517'; this.style.borderColor='#C9A84C';" onmouseout="this.style.background='rgba(16,17,19,0.72)'; this.style.color='#fff'; this.style.borderColor='rgba(255,255,255,0.22)';">
               <i class="fas fa-chevron-left text-xs"></i>
             </button>
-            <button type="button" onclick="nextRichgateSlide(event)" aria-label="Next Richgate photo" style="position:absolute; right:14px; top:50%; transform:translateY(-50%); z-index:4; width:38px; height:38px; border-radius:8px; background:rgba(5,28,18,0.78); border:1px solid rgba(255,255,255,0.22); color:#fff; display:flex; align-items:center; justify-content:center; cursor:pointer; transition:background 0.2s, border-color 0.2s;" onmouseover="this.style.background='#C9A84C'; this.style.color='#051C12'; this.style.borderColor='#C9A84C';" onmouseout="this.style.background='rgba(5,28,18,0.78)'; this.style.color='#fff'; this.style.borderColor='rgba(255,255,255,0.22)';">
+            <button type="button" onclick="nextRichgateSlide(event)" aria-label="Next Richgate photo" style="position:absolute; right:14px; top:50%; transform:translateY(-50%); z-index:4; width:38px; height:38px; border-radius:8px; background:rgba(16,17,19,0.72); border:1px solid rgba(255,255,255,0.22); color:#fff; display:flex; align-items:center; justify-content:center; cursor:pointer; transition:background 0.2s, border-color 0.2s;" onmouseover="this.style.background='#C9A84C'; this.style.color='#141517'; this.style.borderColor='#C9A84C';" onmouseout="this.style.background='rgba(16,17,19,0.72)'; this.style.color='#fff'; this.style.borderColor='rgba(255,255,255,0.22)';">
               <i class="fas fa-chevron-right text-xs"></i>
             </button>` : ''}
 
@@ -4363,7 +4363,7 @@ function homePage(featured: any[], recent: any[], settings: Record<string, strin
         b.className = 'home-feat-tab whitespace-nowrap shrink-0 px-4 py-2 rounded-lg text-xs font-semibold transition-all cursor-pointer bg-white text-gray-700 border border-[#dfdacf] hover:border-[#C9A84C]';
       });
       if (btn) {
-        btn.className = 'home-feat-tab whitespace-nowrap shrink-0 px-4 py-2 rounded-lg text-xs font-semibold transition-all cursor-pointer bg-[#051C12] text-white';
+        btn.className = 'home-feat-tab whitespace-nowrap shrink-0 px-4 py-2 rounded-lg text-xs font-semibold transition-all cursor-pointer bg-[#141517] text-white';
       }
       document.querySelectorAll('#featured-residences .prop-card-item').forEach(function(card) {
         var c = card.getAttribute('data-cat') || '';
@@ -4441,51 +4441,49 @@ function homePage(featured: any[], recent: any[], settings: Record<string, strin
   </script>
 
   <!-- LET US MANAGE YOUR SHORTLETS OR HOTEL -->
-  <section style="background:var(--cream); padding:80px 0; border-top:1px solid #ebe7df;">
+  <section style="background:var(--cream); padding:76px 0; border-top:1px solid #ebe7df; border-bottom:1px solid #ebe7df;">
     <div class="max-w-7xl mx-auto px-6">
-      <div style="display:grid; grid-template-columns:1fr 1fr; gap:60px; align-items:center;" class="manage-grid">
+      <div style="display:grid; grid-template-columns:1fr 1fr; gap:52px; align-items:center;" class="manage-grid">
         <div>
-          <p style="font-family:'Plus Jakarta Sans',sans-serif; font-size:0.7rem; font-weight:700; letter-spacing:0.18em; text-transform:uppercase; color:var(--gold-dark); margin-bottom:14px;">PROPERTY MANAGEMENT</p>
-          <h2 style="font-family:'DM Serif Display',serif; font-size:clamp(1.8rem,3.5vw,2.8rem); line-height:1.14; color:var(--forest); font-weight:400; margin-bottom:18px; text-wrap:balance;">${escHtml(settings.manage_section_title || 'Let Us Manage Your Property')}</h2>
-          <p style="font-family:'Plus Jakarta Sans',sans-serif; font-size:0.92rem; line-height:1.85; color:#555; margin-bottom:26px;">${escHtml(settings.manage_section_body || 'We are an ethical brand built on transparency, integrity, and results. Whether you own a shortlet apartment, serviced residence, or a hotel — we handle everything from marketing, guest management, maintenance to revenue optimisation. Earn more while we manage for you.')}</p>
-          <div style="display:flex; flex-direction:column; gap:14px; margin-bottom:30px;">
+          <p style="font-family:'Plus Jakarta Sans',sans-serif; font-size:0.72rem; font-weight:700; letter-spacing:0.18em; text-transform:uppercase; color:var(--gold-dark); margin-bottom:12px;">Property Management</p>
+          <h2 style="font-family:'DM Serif Display',serif; font-size:clamp(1.85rem,3.4vw,2.75rem); line-height:1.12; color:#141517; font-weight:400; margin-bottom:16px; text-wrap:balance;">${escHtml(settings.manage_section_title || 'Let Us Manage Your Property')}</h2>
+          <p style="font-family:'Plus Jakarta Sans',sans-serif; font-size:0.94rem; line-height:1.8; color:#4b5563; margin-bottom:26px;">${escHtml(settings.manage_section_body || 'We are an ethical brand built on transparency, integrity, and results. Whether you own a shortlet apartment, serviced residence, or a hotel — we handle everything from marketing, guest management, maintenance to revenue optimisation. Earn more while we manage for you.')}</p>
+          <div class="space-y-3 mb-7">
             ${[
-              {icon:'fa-shield-alt', text:'Transparent & ethical management — full accountability at every step'},
-              {icon:'fa-chart-line', text:'Maximised returns through dynamic pricing and marketing strategies'},
-              {icon:'fa-users', text:'Professional team handling bookings, guests, and property maintenance'},
-              {icon:'fa-star', text:'5-star guest experiences that drive reviews and repeat stays'},
-            ].map(f => `
-              <div style="display:flex; align-items:flex-start; gap:14px;">
-                <div style="width:34px; height:34px; border-radius:8px; background:rgba(5,28,18,0.07); display:flex; align-items:center; justify-content:center; flex-shrink:0; margin-top:2px;">
-                  <i class="fas ${f.icon}" style="color:var(--gold-dark); font-size:0.85rem;"></i>
-                </div>
-                <p style="font-family:'Plus Jakarta Sans',sans-serif; font-size:0.875rem; color:#444; line-height:1.65; margin:0;">${f.text}</p>
+              'Transparent & ethical management — full accountability at every step',
+              'Maximised returns through dynamic pricing and marketing strategies',
+              'Professional team handling bookings, guests, and property maintenance',
+              '5-star guest experiences that drive reviews and repeat stays',
+            ].map(txt => `
+              <div class="flex items-start gap-2.5 text-sm text-[#374151]">
+                <i class="fas fa-check text-[#A8883A] text-xs mt-1.5 flex-shrink-0"></i>
+                <span class="leading-relaxed">${txt}</span>
               </div>
             `).join('')}
           </div>
-          <div style="display:flex; gap:14px; flex-wrap:wrap;">
+          <div style="display:flex; gap:12px; flex-wrap:wrap;">
             <a href="/hospitality" class="btn-primary whitespace-nowrap shrink-0">Get Started <i class="fas fa-arrow-right" style="font-size:0.75rem;"></i></a>
-            <a href="/contact" class="btn-outline whitespace-nowrap shrink-0" style="background:transparent; border-color:var(--forest); color:var(--forest);" onmouseover="this.style.background='var(--forest)'; this.style.color='#fff';" onmouseout="this.style.background='transparent'; this.style.color='var(--forest)';">Talk to Us</a>
+            <a href="/contact" class="whitespace-nowrap shrink-0 inline-flex items-center gap-2 px-6 py-3 rounded border border-[#d1cdc3] text-[#141517] hover:border-[#141517] transition-colors text-sm font-semibold" style="text-decoration:none;">Talk to Us</a>
           </div>
         </div>
-        <div style="background:var(--forest); border-radius:16px; padding:40px 36px; color:#fff;">
-          <p style="font-family:'Plus Jakarta Sans',sans-serif; font-size:0.7rem; font-weight:700; letter-spacing:0.15em; text-transform:uppercase; color:var(--gold); margin-bottom:12px;">OUR PROMISE TO YOU</p>
-          <h3 style="font-family:'DM Serif Display',serif; font-size:1.5rem; color:#fff; margin-bottom:14px; font-weight:400; line-height:1.3;">Ethical Management.<br/>Maximum Returns.</h3>
-          <p style="font-family:'Plus Jakarta Sans',sans-serif; font-size:0.875rem; color:rgba(255,255,255,0.68); margin-bottom:26px; line-height:1.7;">We are a people-first company built on transparency. Your property, your income — our expertise at every step.</p>
-          <div style="display:flex; flex-direction:column; gap:12px; margin-bottom:28px;">
+        <div style="background:#ffffff; border:1px solid #e5e2da; border-radius:14px; padding:36px 32px; color:#141517;">
+          <p style="font-family:'Plus Jakarta Sans',sans-serif; font-size:0.7rem; font-weight:700; letter-spacing:0.15em; text-transform:uppercase; color:var(--gold-dark); margin-bottom:10px;">Our Promise To You</p>
+          <h3 style="font-family:'DM Serif Display',serif; font-size:1.55rem; color:#141517; margin-bottom:12px; font-weight:400; line-height:1.25;">Ethical Management. Maximum Returns.</h3>
+          <p style="font-family:'Plus Jakarta Sans',sans-serif; font-size:0.875rem; color:#4b5563; margin-bottom:24px; line-height:1.7;">We are a people-first company built on transparency. Your property, your income — our expertise at every step.</p>
+          <div class="space-y-3 mb-7 pt-5 border-t border-[#efece6]">
             ${[
               'Full transparency — detailed monthly reports',
               '24/7 guest support & emergency response',
               'Dynamic pricing for maximum occupancy',
               'Multi-platform OTA listing & management',
             ].map(item => `
-              <div style="display:flex; align-items:center; gap:10px;">
-                <i class="fas fa-check" style="color:var(--gold); font-size:0.75rem; flex-shrink:0;"></i>
-                <span style="font-family:'Plus Jakarta Sans',sans-serif; font-size:0.84rem; color:rgba(255,255,255,0.84);">${item}</span>
+              <div class="flex items-center gap-2.5 text-sm text-[#374151]">
+                <i class="fas fa-check text-[#A8883A] text-xs flex-shrink-0"></i>
+                <span>${item}</span>
               </div>
             `).join('')}
           </div>
-          <a href="/hospitality" style="display:flex; align-items:center; justify-content:center; gap:8px; padding:14px 20px; background:var(--gold); color:#1a1a1a; font-family:'Plus Jakarta Sans',sans-serif; font-size:0.875rem; font-weight:700; text-decoration:none; border-radius:6px; transition:opacity 0.2s;" onmouseover="this.style.opacity='0.88'" onmouseout="this.style.opacity='1'">
+          <a href="/hospitality" class="btn-primary w-full justify-center whitespace-nowrap">
             List Your Property With Us <i class="fas fa-arrow-right" style="font-size:0.75rem;"></i>
           </a>
         </div>
@@ -4497,28 +4495,28 @@ function homePage(featured: any[], recent: any[], settings: Record<string, strin
   </style>
 
   <!-- MANAGE YOUR PROPERTY WITH EASE — GET PURECREST PMS -->
-  <section id="purecrest-pms" style="background:linear-gradient(135deg, #071426 0%, #0B1F3A 55%, #051C12 100%); padding:82px 0; position:relative; overflow:hidden; border-top:1px solid rgba(201,168,76,0.22); border-bottom:1px solid rgba(201,168,76,0.22);">
+  <section id="purecrest-pms" style="background:#ffffff; padding:76px 0; border-bottom:1px solid #ebe7df;">
     <div class="max-w-7xl mx-auto px-6">
       <div class="grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-12 items-center">
         <div class="lg:col-span-6">
-          <p style="font-family:'Plus Jakarta Sans',sans-serif; font-size:0.72rem; font-weight:700; letter-spacing:0.18em; text-transform:uppercase; color:var(--gold); margin-bottom:12px;">
+          <p style="font-family:'Plus Jakarta Sans',sans-serif; font-size:0.72rem; font-weight:700; letter-spacing:0.18em; text-transform:uppercase; color:var(--gold-dark); margin-bottom:12px;">
             Purecrest PMS
           </p>
-          <h2 style="font-family:'DM Serif Display',serif; font-size:clamp(2rem,3.8vw,3rem); line-height:1.1; color:#fff; margin:0 0 18px; font-weight:400; text-wrap:balance;">
+          <h2 style="font-family:'DM Serif Display',serif; font-size:clamp(2rem,3.6vw,2.85rem); line-height:1.1; color:#141517; margin:0 0 16px; font-weight:400; text-wrap:balance;">
             Manage Your Property with Ease
           </h2>
-          <p style="font-family:'Plus Jakarta Sans',sans-serif; font-size:0.96rem; line-height:1.8; color:rgba(255,255,255,0.8); margin:0 0 26px; max-width:560px;">
+          <p style="font-family:'Plus Jakarta Sans',sans-serif; font-size:0.95rem; line-height:1.8; color:#4b5563; margin:0 0 24px; max-width:540px;">
             Get Purecrest PMS — our cloud property management system designed for hotels, serviced apartments, and short-let operators. Handle reservations, check-ins, room availability, housekeeping, POS billing, and revenue reports from one clean dashboard.
           </p>
           <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 mb-8">
             ${[
-              ['fa-calendar-check', 'Live Reservation Calendar & Front Desk'],
-              ['fa-bed', 'Room Status & Housekeeping Sync'],
-              ['fa-receipt', 'Automated Folios, POS & Billing'],
-              ['fa-chart-line', 'Real-Time Revenue & Occupancy Reports'],
-            ].map(([ic, txt]) => `
-            <div class="flex items-center gap-2.5 text-xs text-white/90">
-              <span class="w-7 h-7 rounded-md bg-[#C9A84C]/18 border border-[#C9A84C]/35 text-[#C9A84C] flex items-center justify-center flex-shrink-0"><i class="fas ${ic}"></i></span>
+              'Live Reservation Calendar & Front Desk',
+              'Room Status & Housekeeping Sync',
+              'Automated Folios, POS & Billing',
+              'Real-Time Revenue & Occupancy Reports',
+            ].map(txt => `
+            <div class="flex items-center gap-2 text-xs text-[#374151] font-medium">
+              <i class="fas fa-check text-[#A8883A] text-[11px] flex-shrink-0"></i>
               <span>${txt}</span>
             </div>`).join('')}
           </div>
@@ -4526,13 +4524,13 @@ function homePage(featured: any[], recent: any[], settings: Record<string, strin
             <a href="/pms-demo" class="btn-primary whitespace-nowrap shrink-0">
               Get Purecrest PMS — Request Demo <i class="fas fa-arrow-right text-xs"></i>
             </a>
-            <a href="/contact?service=pms" class="btn-outline whitespace-nowrap shrink-0">
+            <a href="/contact?service=pms" class="whitespace-nowrap shrink-0 inline-flex items-center gap-2 px-6 py-3 rounded border border-[#d1cdc3] text-[#141517] hover:border-[#141517] transition-colors text-sm font-semibold" style="text-decoration:none;">
               Contact Us
             </a>
           </div>
         </div>
         <div class="lg:col-span-6">
-          <div class="rounded-2xl overflow-hidden border border-[#C9A84C]/30 bg-[#09182E] shadow-2xl">
+          <div class="rounded-xl overflow-hidden border border-[#e5e2da] bg-[#f8f7f4]">
             <img src="/assets/aistudio/765A8E25-3D1A-49A2-A568-AFBDD34B88E0_82913bb1.png" alt="Purecrest PMS Hotel &amp; Property Management Dashboard" class="w-full h-auto block" />
           </div>
         </div>
@@ -4541,11 +4539,11 @@ function homePage(featured: any[], recent: any[], settings: Record<string, strin
   </section>
 
   <!-- GET A DIRECT BOOKING WEBSITE MARKETING SECTION -->
-  <section id="booking-website" style="background:var(--cream); padding:82px 0; border-bottom:1px solid #e6e0d4;">
+  <section id="booking-website" style="background:var(--cream); padding:76px 0; border-bottom:1px solid #ebe7df;">
     <div class="max-w-7xl mx-auto px-6">
       <div class="grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-12 items-center">
         <div class="lg:col-span-6 order-2 lg:order-1">
-          <div class="rounded-2xl overflow-hidden border border-[#dcd6c8] bg-[#051C12] shadow-xl">
+          <div class="rounded-xl overflow-hidden border border-[#e5e2da] bg-white">
             <img src="/assets/images/booking_website_screen_1795997843215.jpg" referrerpolicy="no-referrer" alt="Luxury hotel booking website on laptop screen displaying live room rates and a Book Now button" class="w-full h-auto block" />
           </div>
         </div>
@@ -4553,21 +4551,21 @@ function homePage(featured: any[], recent: any[], settings: Record<string, strin
           <p style="font-family:'Plus Jakarta Sans',sans-serif; font-size:0.72rem; font-weight:700; letter-spacing:0.18em; text-transform:uppercase; color:var(--gold-dark); margin-bottom:12px;">
             Direct Booking Websites
           </p>
-          <h2 style="font-family:'DM Serif Display',serif; font-size:clamp(2rem,3.8vw,3rem); line-height:1.1; color:var(--forest); margin:0 0 18px; font-weight:400; text-wrap:balance;">
+          <h2 style="font-family:'DM Serif Display',serif; font-size:clamp(2rem,3.6vw,2.85rem); line-height:1.1; color:#141517; margin:0 0 16px; font-weight:400; text-wrap:balance;">
             Get a Booking Website That Converts Guests Directly
           </h2>
-          <p style="font-family:'Plus Jakarta Sans',sans-serif; font-size:0.96rem; line-height:1.8; color:#4b5563; margin:0 0 26px; max-width:560px;">
+          <p style="font-family:'Plus Jakarta Sans',sans-serif; font-size:0.95rem; line-height:1.8; color:#4b5563; margin:0 0 24px; max-width:540px;">
             Give your hotel, serviced apartments, or short-let portfolio a fast branded website with an instant Book Now engine. Showcase room galleries, live dates, transparent nightly rates, and direct online payments without relying solely on third-party commissions.
           </p>
           <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 mb-8">
             ${[
-              ['fa-calendar-check', 'Instant "Book Now" Guest Checkout'],
-              ['fa-mobile-alt', 'Mobile-First Room & Suite Showcase'],
-              ['fa-credit-card', 'Direct Online & Transfer Payments'],
-              ['fa-sync-alt', 'Live Calendar & Purecrest PMS Sync'],
-            ].map(([ic, txt]) => `
-            <div class="flex items-center gap-2.5 text-xs text-[#1f2937] font-medium">
-              <span class="w-7 h-7 rounded-md bg-[#051C12]/8 border border-[#C9A84C]/40 text-[#9c7d2c] flex items-center justify-center flex-shrink-0"><i class="fas ${ic}"></i></span>
+              'Instant "Book Now" Guest Checkout',
+              'Mobile-First Room & Suite Showcase',
+              'Direct Online & Transfer Payments',
+              'Live Calendar & Purecrest PMS Sync',
+            ].map(txt => `
+            <div class="flex items-center gap-2 text-xs text-[#374151] font-medium">
+              <i class="fas fa-check text-[#A8883A] text-[11px] flex-shrink-0"></i>
               <span>${txt}</span>
             </div>`).join('')}
           </div>
@@ -4575,7 +4573,7 @@ function homePage(featured: any[], recent: any[], settings: Record<string, strin
             <a href="/booking-website" class="btn-primary whitespace-nowrap shrink-0">
               Get a Booking Website <i class="fas fa-arrow-right text-xs"></i>
             </a>
-            <a href="/contact?service=booking-website" class="whitespace-nowrap shrink-0 inline-flex items-center gap-2 px-6 py-3 rounded-lg border border-[#051C12]/30 text-[#051C12] hover:border-[#C9A84C] hover:text-[#9c7d2c] transition-colors text-sm font-semibold" style="text-decoration:none;">
+            <a href="/contact?service=booking-website" class="whitespace-nowrap shrink-0 inline-flex items-center gap-2 px-6 py-3 rounded border border-[#d1cdc3] text-[#141517] hover:border-[#141517] transition-colors text-sm font-semibold" style="text-decoration:none;">
               Contact Us
             </a>
           </div>
@@ -4585,34 +4583,34 @@ function homePage(featured: any[], recent: any[], settings: Record<string, strin
   </section>
 
   <!-- OTA LISTING OPTIMIZATION SHOWCASE (WITH OTA PLATFORM ICONS) -->
-  <section style="background:linear-gradient(135deg, #051C12 0%, #092619 55%, #0B1F3A 100%); padding:78px 0; position:relative; overflow:hidden; border-top:1px solid rgba(201,168,76,0.22); border-bottom:1px solid rgba(201,168,76,0.22);">
+  <section style="background:#ffffff; padding:76px 0; border-bottom:1px solid #ebe7df;">
     <div class="max-w-7xl mx-auto px-6">
       <div class="grid grid-cols-1 lg:grid-cols-12 gap-10 items-center">
         <div class="lg:col-span-6">
-          <p style="font-family:'Plus Jakarta Sans',sans-serif; font-size:0.72rem; font-weight:700; letter-spacing:0.18em; text-transform:uppercase; color:var(--gold); margin-bottom:12px;">
+          <p style="font-family:'Plus Jakarta Sans',sans-serif; font-size:0.72rem; font-weight:700; letter-spacing:0.18em; text-transform:uppercase; color:var(--gold-dark); margin-bottom:12px;">
             OTA Channel Management &amp; Revenue
           </p>
-          <h2 style="font-family:'DM Serif Display',serif; font-size:clamp(1.9rem,3.6vw,2.9rem); line-height:1.1; color:#fff; margin:0 0 18px; font-weight:400; text-wrap:balance;">
+          <h2 style="font-family:'DM Serif Display',serif; font-size:clamp(1.9rem,3.6vw,2.8rem); line-height:1.1; color:#141517; margin:0 0 16px; font-weight:400; text-wrap:balance;">
             Maximize Bookings Across Every OTA Platform
           </h2>
-          <p style="font-family:'Plus Jakarta Sans',sans-serif; font-size:0.95rem; line-height:1.8; color:rgba(255,255,255,0.76); margin-bottom:26px; max-width:520px;">
+          <p style="font-family:'Plus Jakarta Sans',sans-serif; font-size:0.95rem; line-height:1.8; color:#4b5563; margin-bottom:24px; max-width:520px;">
             We position your hotels, serviced apartments, and short-let residences to rank higher, convert faster, and eliminate double bookings across leading global travel marketplaces.
           </p>
-          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 mb-7 text-xs text-white/85">
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 mb-7 text-xs text-[#374151] font-medium">
             ${[
-              ['fa-camera', 'Listing copywriting & curated photography'],
-              ['fa-sync-alt', 'Real-time multi-platform calendar sync'],
-              ['fa-tags', 'Dynamic seasonal & event rate tuning'],
-              ['fa-headset', 'Rapid Superhost-grade guest messaging'],
-            ].map(([ic, txt]) => `
-            <div class="flex items-center gap-2.5">
-              <span class="w-7 h-7 rounded-md bg-[#C9A84C]/15 text-[#C9A84C] flex items-center justify-center flex-shrink-0"><i class="fas ${ic}"></i></span>
+              'Listing copywriting & curated photography',
+              'Real-time multi-platform calendar sync',
+              'Dynamic seasonal & event rate tuning',
+              'Rapid Superhost-grade guest messaging',
+            ].map(txt => `
+            <div class="flex items-center gap-2">
+              <i class="fas fa-check text-[#A8883A] text-[11px] flex-shrink-0"></i>
               <span>${txt}</span>
             </div>`).join('')}
           </div>
           <div class="flex flex-wrap gap-3">
             <a href="/ota-listing" class="btn-primary whitespace-nowrap shrink-0">Explore OTA Optimization <i class="fas fa-arrow-right text-xs"></i></a>
-            <a href="/contact?service=ota" class="btn-outline whitespace-nowrap shrink-0">Contact Us</a>
+            <a href="/contact?service=ota" class="whitespace-nowrap shrink-0 inline-flex items-center gap-2 px-6 py-3 rounded border border-[#d1cdc3] text-[#141517] hover:border-[#141517] transition-colors text-sm font-semibold" style="text-decoration:none;">Contact Us</a>
           </div>
         </div>
 
@@ -4620,53 +4618,53 @@ function homePage(featured: any[], recent: any[], settings: Record<string, strin
         <div class="lg:col-span-6">
           <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <!-- Airbnb Card -->
-            <div style="background:rgba(255,255,255,0.05); border:1px solid rgba(255,255,255,0.12); border-radius:14px; padding:22px;">
+            <div style="background:#FAF9F6; border:1px solid #e5e2da; border-radius:12px; padding:20px;">
               <div class="flex items-center gap-3">
-                <div style="width:42px; height:42px; border-radius:10px; background:#FF5A5F; display:flex; align-items:center; justify-content:center; flex-shrink:0;">
-                  <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2.5c-2.2 4-5.5 9.2-5.5 13A5.5 5.5 0 0 0 12 21a5.5 5.5 0 0 0 5.5-5.5c0-3.8-3.3-9-5.5-13z"/><circle cx="12" cy="14" r="2"/></svg>
+                <div style="width:40px; height:40px; border-radius:10px; background:#FF5A5F; display:flex; align-items:center; justify-content:center; flex-shrink:0;">
+                  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2.5c-2.2 4-5.5 9.2-5.5 13A5.5 5.5 0 0 0 12 21a5.5 5.5 0 0 0 5.5-5.5c0-3.8-3.3-9-5.5-13z"/><circle cx="12" cy="14" r="2"/></svg>
                 </div>
                 <div>
-                  <h3 style="font-family:'Plus Jakarta Sans',sans-serif; font-size:0.98rem; font-weight:700; color:#fff; margin:0;">Airbnb</h3>
-                  <p style="font-size:0.72rem; color:rgba(255,255,255,0.62); margin:0;">Shortlets &amp; Studios</p>
+                  <h3 style="font-family:'Plus Jakarta Sans',sans-serif; font-size:0.95rem; font-weight:700; color:#141517; margin:0;">Airbnb</h3>
+                  <p style="font-size:0.72rem; color:#6b7280; margin:0;">Shortlets &amp; Studios</p>
                 </div>
               </div>
             </div>
 
             <!-- Booking.com Card -->
-            <div style="background:rgba(255,255,255,0.05); border:1px solid rgba(255,255,255,0.12); border-radius:14px; padding:22px;">
+            <div style="background:#FAF9F6; border:1px solid #e5e2da; border-radius:12px; padding:20px;">
               <div class="flex items-center gap-3">
-                <div style="width:42px; height:42px; border-radius:10px; background:#003580; border:1px solid rgba(255,255,255,0.2); display:flex; align-items:center; justify-content:center; flex-shrink:0;">
-                  <span style="font-family:'Plus Jakarta Sans',sans-serif; font-weight:800; font-size:1.1rem; color:#fff;">B.</span>
+                <div style="width:40px; height:40px; border-radius:10px; background:#003580; display:flex; align-items:center; justify-content:center; flex-shrink:0;">
+                  <span style="font-family:'Plus Jakarta Sans',sans-serif; font-weight:800; font-size:1.05rem; color:#fff;">B.</span>
                 </div>
                 <div>
-                  <h3 style="font-family:'Plus Jakarta Sans',sans-serif; font-size:0.98rem; font-weight:700; color:#fff; margin:0;">Booking.com</h3>
-                  <p style="font-size:0.72rem; color:rgba(255,255,255,0.62); margin:0;">Hotels &amp; Suites</p>
+                  <h3 style="font-family:'Plus Jakarta Sans',sans-serif; font-size:0.95rem; font-weight:700; color:#141517; margin:0;">Booking.com</h3>
+                  <p style="font-size:0.72rem; color:#6b7280; margin:0;">Hotels &amp; Suites</p>
                 </div>
               </div>
             </div>
 
             <!-- Expedia Card -->
-            <div style="background:rgba(255,255,255,0.05); border:1px solid rgba(255,255,255,0.12); border-radius:14px; padding:22px;">
+            <div style="background:#FAF9F6; border:1px solid #e5e2da; border-radius:12px; padding:20px;">
               <div class="flex items-center gap-3">
-                <div style="width:42px; height:42px; border-radius:10px; background:#FFC72C; display:flex; align-items:center; justify-content:center; flex-shrink:0;">
-                  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#00254D" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17.8 19.2 16 11l3.5-3.5C21 6 21.5 4 21 3c-1-.5-3 0-4.5 1.5L13 8 4.8 6.2c-.5-.1-.9.2-1.1.7l-.3.7 6 3.5-3.3 3.3-2.5-.5-.6.6 3.2 2 2 3.2.6-.6-.5-2.5 3.3-3.3 3.5 6 .7-.3c.5-.2.8-.6.7-1.1z"/></svg>
+                <div style="width:40px; height:40px; border-radius:10px; background:#FFC72C; display:flex; align-items:center; justify-content:center; flex-shrink:0;">
+                  <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="#141517" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17.8 19.2 16 11l3.5-3.5C21 6 21.5 4 21 3c-1-.5-3 0-4.5 1.5L13 8 4.8 6.2c-.5-.1-.9.2-1.1.7l-.3.7 6 3.5-3.3 3.3-2.5-.5-.6.6 3.2 2 2 3.2.6-.6-.5-2.5 3.3-3.3 3.5 6 .7-.3c.5-.2.8-.6.7-1.1z"/></svg>
                 </div>
                 <div>
-                  <h3 style="font-family:'Plus Jakarta Sans',sans-serif; font-size:0.98rem; font-weight:700; color:#fff; margin:0;">Expedia</h3>
-                  <p style="font-size:0.72rem; color:rgba(255,255,255,0.62); margin:0;">Global Hospitality Reach</p>
+                  <h3 style="font-family:'Plus Jakarta Sans',sans-serif; font-size:0.95rem; font-weight:700; color:#141517; margin:0;">Expedia</h3>
+                  <p style="font-size:0.72rem; color:#6b7280; margin:0;">Global Hospitality Reach</p>
                 </div>
               </div>
             </div>
 
             <!-- Vrbo Card -->
-            <div style="background:rgba(255,255,255,0.05); border:1px solid rgba(255,255,255,0.12); border-radius:14px; padding:22px;">
+            <div style="background:#FAF9F6; border:1px solid #e5e2da; border-radius:12px; padding:20px;">
               <div class="flex items-center gap-3">
-                <div style="width:42px; height:42px; border-radius:10px; background:#C9A84C; display:flex; align-items:center; justify-content:center; flex-shrink:0;">
-                  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#051C12" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/></svg>
+                <div style="width:40px; height:40px; border-radius:10px; background:#C9A84C; display:flex; align-items:center; justify-content:center; flex-shrink:0;">
+                  <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="#141517" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/></svg>
                 </div>
                 <div>
-                  <h3 style="font-family:'Plus Jakarta Sans',sans-serif; font-size:0.98rem; font-weight:700; color:#fff; margin:0;">Vrbo</h3>
-                  <p style="font-size:0.72rem; color:rgba(255,255,255,0.62); margin:0;">Multi-Channel Sync</p>
+                  <h3 style="font-family:'Plus Jakarta Sans',sans-serif; font-size:0.95rem; font-weight:700; color:#141517; margin:0;">Vrbo</h3>
+                  <p style="font-size:0.72rem; color:#6b7280; margin:0;">Multi-Channel Sync</p>
                 </div>
               </div>
             </div>
@@ -4677,20 +4675,20 @@ function homePage(featured: any[], recent: any[], settings: Record<string, strin
   </section>
 
   <!-- LET US HELP YOU FIND YOUR NEXT PROPERTY -->
-  <section id="find-next-property" style="background:#fff; padding:80px 0; border-top:1px solid #ebe7df; border-bottom:1px solid #ebe7df;">
+  <section id="find-next-property" style="background:var(--cream); padding:76px 0; border-bottom:1px solid #ebe7df;">
     <div class="max-w-7xl mx-auto px-6">
       <div class="grid grid-cols-1 lg:grid-cols-12 gap-12 items-center">
         <div class="lg:col-span-5">
           <p style="font-family:'Plus Jakarta Sans',sans-serif; font-size:0.72rem; font-weight:700; letter-spacing:0.18em; text-transform:uppercase; color:var(--gold-dark); margin-bottom:12px;">
             Bespoke Property Concierge
           </p>
-          <h2 style="font-family:'DM Serif Display',serif; font-size:clamp(1.9rem,3.6vw,2.85rem); line-height:1.12; color:var(--forest); font-weight:400; margin:0 0 18px; text-wrap:balance;">
+          <h2 style="font-family:'DM Serif Display',serif; font-size:clamp(1.9rem,3.6vw,2.85rem); line-height:1.12; color:#141517; font-weight:400; margin:0 0 18px; text-wrap:balance;">
             Let Us Help You Find Your Next Property
           </h2>
-          <p style="font-family:'Plus Jakarta Sans',sans-serif; font-size:0.95rem; line-height:1.8; color:#555; margin-bottom:28px;">
+          <p style="font-family:'Plus Jakarta Sans',sans-serif; font-size:0.95rem; line-height:1.8; color:#4b5563; margin-bottom:28px;">
             Tell our property team what you are looking for — whether a residence to buy, a corporate lease, verified land, or an executive shortlet in Lagos, Abuja, or Port Harcourt.
           </p>
-          <div class="space-y-4 border-t border-gray-100 pt-6">
+          <div class="space-y-4 border-t border-[#e5e2da] pt-6">
             ${[
               ['01', 'Verified Titles & Inspection', 'Every shortlisted property passes ownership and physical verification.'],
               ['02', 'Off-Market Inventory Access', 'Early access to newly built residences and prime commercial plots.'],
@@ -4699,7 +4697,7 @@ function homePage(featured: any[], recent: any[], settings: Record<string, strin
             <div class="flex items-start gap-3">
               <span class="text-xs font-bold text-[#A8883A] pt-0.5 tabular-nums">${num}.</span>
               <div>
-                <p class="text-sm font-bold text-[#051C12] m-0">${title}</p>
+                <p class="text-sm font-bold text-[#141517] m-0">${title}</p>
                 <p class="text-xs text-gray-500 mt-0.5 leading-relaxed">${desc}</p>
               </div>
             </div>`).join('')}
@@ -4707,7 +4705,7 @@ function homePage(featured: any[], recent: any[], settings: Record<string, strin
         </div>
 
         <div class="lg:col-span-7">
-          <div style="background:#FAF8F4; border:1px solid #e3ddd0; border-radius:16px; padding:28px 26px;">
+          <div style="background:#ffffff; border:1px solid #e5e2da; border-radius:14px; padding:28px 26px;">
             <form id="homePropertyFinderForm" class="space-y-4">
               <div class="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
                 <div>
@@ -4825,22 +4823,22 @@ function homePage(featured: any[], recent: any[], settings: Record<string, strin
 
   <!-- RECENT BLOG POSTS -->
   ${recentPosts.length > 0 ? `
-  <section style="background:#F5F4EF; padding:80px 0;">
+  <section style="background:#ffffff; padding:76px 0;">
     <div class="max-w-7xl mx-auto px-6">
-      <div style="display:flex; align-items:center; justify-content:space-between; margin-bottom:44px; flex-wrap:wrap; gap:12px;">
+      <div style="display:flex; align-items:center; justify-content:space-between; margin-bottom:40px; flex-wrap:wrap; gap:12px;">
         <div>
           <p style="font-family:'Plus Jakarta Sans',sans-serif; font-size:0.7rem; font-weight:700; letter-spacing:0.18em; text-transform:uppercase; color:var(--gold-dark); margin-bottom:8px;">OUR BLOG</p>
-          <h2 style="font-family:'DM Serif Display',serif; font-size:2rem; color:var(--forest); margin:0; font-weight:400;">Latest from Purecrest</h2>
+          <h2 style="font-family:'DM Serif Display',serif; font-size:2rem; color:#141517; margin:0; font-weight:400;">Latest from Purecrest</h2>
         </div>
-        <a href="/blog" style="font-family:'Plus Jakarta Sans',sans-serif; font-size:0.875rem; font-weight:600; color:var(--forest); text-decoration:none; display:flex; align-items:center; gap:6px;" onmouseover="this.style.color='var(--gold)'" onmouseout="this.style.color='var(--forest)'">View All Posts <i class="fas fa-arrow-right" style="font-size:0.75rem;"></i></a>
+        <a href="/blog" style="font-family:'Plus Jakarta Sans',sans-serif; font-size:0.875rem; font-weight:600; color:#141517; text-decoration:none; display:flex; align-items:center; gap:6px;" onmouseover="this.style.color='var(--gold-dark)'" onmouseout="this.style.color='#141517'">View All Posts <i class="fas fa-arrow-right" style="font-size:0.75rem;"></i></a>
       </div>
       <div style="display:grid; grid-template-columns:repeat(3,1fr); gap:28px;" class="blog-cards-grid">
         ${recentPosts.map(post => {
           const postDate = post.created_at ? new Date(post.created_at).toLocaleDateString('en-NG', {year:'numeric',month:'long',day:'numeric'}) : ''
           return `
-          <a href="/blog/${post.slug}" style="text-decoration:none; background:#ffffff; border-radius:12px; overflow:hidden; border:1px solid #e3dfd4; box-shadow:0 4px 16px rgba(5,28,18,0.04); display:block; transition:transform 0.2s, box-shadow 0.2s;" onmouseover="this.style.transform='translateY(-4px)'; this.style.boxShadow='0 12px 32px rgba(0,0,0,0.1)'" onmouseout="this.style.transform='none'; this.style.boxShadow='0 4px 16px rgba(5,28,18,0.04)'">
-            <div style="height:200px; overflow:hidden; background:linear-gradient(135deg,var(--forest-mid),var(--forest));">
-              ${post.cover_image ? `<img src="${escHtml(post.cover_image)}" alt="${escHtml(post.title)}" style="width:100%; height:100%; object-fit:cover;" onerror="this.style.display='none'" />` : `<div style="width:100%;height:100%;display:flex;align-items:center;justify-content:center;"><i class="fas fa-newspaper" style="font-size:2.5rem;color:rgba(201,168,76,0.4);"></i></div>`}
+          <a href="/blog/${post.slug}" style="text-decoration:none; background:#ffffff; border-radius:12px; overflow:hidden; border:1px solid #e5e2da; display:block; transition:transform 0.2s, border-color 0.2s;" onmouseover="this.style.transform='translateY(-2px)'; this.style.borderColor='#C9A84C';" onmouseout="this.style.transform='none'; this.style.borderColor='#e5e2da';">
+            <div style="height:200px; overflow:hidden; background:#f3f2ee;">
+              ${post.cover_image ? `<img src="${escHtml(post.cover_image)}" alt="${escHtml(post.title)}" style="width:100%; height:100%; object-fit:cover;" onerror="this.style.display='none'" />` : `<div style="width:100%;height:100%;display:flex;align-items:center;justify-content:center;"><i class="fas fa-newspaper" style="font-size:2.5rem;color:rgba(168,136,58,0.45);"></i></div>`}
             </div>
             <div style="padding:24px;">
               <p style="font-family:'Plus Jakarta Sans',sans-serif; font-size:0.72rem; font-weight:700; letter-spacing:0.06em; text-transform:uppercase; color:var(--gold-dark); margin-bottom:10px;">
