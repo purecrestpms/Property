@@ -42,7 +42,7 @@ export const CMS_TABS: CmsTab[] = [
     fields: [
       { key: 'hero_title', label: 'Hero Headline (use Enter for line break)', type: 'textarea', defaultVal: 'Hospitality & Property\nManagement Solutions' },
       { key: 'hero_subtitle', label: 'Hero Subheadline', type: 'textarea', defaultVal: 'Purecrest delivers world-class hotel management, short-let operations, property sales, leasing, and hospitality software — helping owners maximise returns and guests enjoy exceptional stays.' },
-      { key: 'hero_bg_image', label: 'Hero Background Image', type: 'image', defaultVal: '/assets/images/hero_purecrest_hospitality_1795928124148.jpg', help: 'Recommended landscape photo (1600×900+).' },
+      { key: 'hero_bg_image', label: 'Hero Background Image', type: 'image', defaultVal: '/assets/images/purecrest_hero_architecture_1796207423964.jpg', help: 'Recommended landscape photo (1600×900+).' },
       { key: 'hero_cta_1_text', label: 'Primary CTA Button Text', type: 'text', defaultVal: 'Contact Us' },
       { key: 'hero_cta_1_url', label: 'Primary CTA Button Link', type: 'text', defaultVal: '/contact' },
       { key: 'hero_cta_2_text', label: 'Secondary CTA Button Text', type: 'text', defaultVal: 'Our Services' },

@@ -1,6 +1,7 @@
 import { Hono } from 'hono'
 import { cors } from 'hono/cors'
 import { renderAdminCmsPage, renderPmsMarketingSection, escHtml, formatMultiline } from './cms'
+import { ensureMarketplaceSchema, formatMultiPrice, renderMarketplacePropertiesPage, registerMarketplaceRoutes, safeHref } from './marketplace'
 
 type Bindings = {
   DB: D1Database
@@ -93,7 +94,7 @@ async function getSiteSettings(db: D1Database): Promise<Record<string, string>> 
 
 function getPublicSectionToggles(settings: Record<string, string> = {}) {
   return {
-    showProperties: settings.nav_show_properties === '1',
+    showProperties: settings.nav_show_properties !== '0',
     showListings: settings.nav_show_listings === '1',
     showShortlets: settings.nav_show_shortlets === '1',
   }
@@ -109,6 +110,7 @@ app.get('/', async (c) => {
   let recentPosts: any[] = []
 
   try {
+    await ensureMarketplaceSchema(db)
     const featuredResult = await db.prepare(
       `SELECT * FROM properties WHERE is_featured = 1 AND status = 'active' ORDER BY created_at DESC LIMIT 8`
     ).all()
@@ -167,53 +169,99 @@ app.get('/', async (c) => {
   return c.html(homePage(featuredProperties, recentProperties, settings, ads, recentPosts))
 })
 
-// ========== PROPERTIES LIST PAGE ==========
+// ========== PROPERTIES LIST PAGE (REAL ESTATE MARKETPLACE) ==========
 app.get('/properties', async (c) => {
   const db = c.env.DB
+  await ensureMarketplaceSchema(db)
   const settings = await getSiteSettings(db)
   if (!getPublicSectionToggles(settings).showProperties) {
     return c.html(notFoundPage(settings), 404)
   }
-  const category = c.req.query('category') || ''
-  const area = c.req.query('area') || ''
-  const type = c.req.query('type') || ''
-  const minPrice = c.req.query('min_price') || ''
-  const maxPrice = c.req.query('max_price') || ''
-  const beds = c.req.query('beds') || ''
-  const search = c.req.query('q') || ''
-  const page = parseInt(c.req.query('page') || '1')
+  const category = (c.req.query('category') || '').trim()
+  const country = (c.req.query('country') || '').trim()
+  const area = (c.req.query('area') || '').trim()
+  const type = (c.req.query('type') || '').trim()
+  const minPrice = (c.req.query('min_price') || '').trim()
+  const maxPrice = (c.req.query('max_price') || '').trim()
+  const beds = (c.req.query('beds') || '').trim()
+  const baths = (c.req.query('baths') || '').trim()
+  const verified = (c.req.query('verified') || '').trim()
+  const sort = (c.req.query('sort') || 'featured').trim()
+  const search = (c.req.query('q') || '').trim()
+  const page = Math.max(1, parseInt(c.req.query('page') || '1', 10) || 1)
   const limit = 12
 
-  let where = `WHERE status = 'active'`
-  let params: any[] = []
+  let where = `WHERE status = 'active' AND LOWER(TRIM(COALESCE(category,''))) NOT IN ('short-let','shortlet','short let')`
+  const params: any[] = []
 
-  if (category) { where += ` AND category = ?`; params.push(category) }
-  if (area) { where += ` AND (area LIKE ? OR city LIKE ? OR location LIKE ?)`; params.push(`%${area}%`, `%${area}%`, `%${area}%`) }
-  if (type) { where += ` AND property_type = ?`; params.push(type) }
+  if (category && !['short-let', 'shortlet', 'short let'].includes(category.toLowerCase())) { where += ` AND category = ?`; params.push(category) }
+  else if (category) { where += ` AND 1 = 0` }
+  if (country) { where += ` AND LOWER(COALESCE(country,'Nigeria')) = LOWER(?)`; params.push(country) }
+  if (area) { where += ` AND (area LIKE ? OR city LIKE ? OR location LIKE ? OR country LIKE ?)`; params.push(`%${area}%`, `%${area}%`, `%${area}%`, `%${area}%`) }
+  if (type) { where += ` AND LOWER(COALESCE(property_type,'')) = LOWER(?)`; params.push(type) }
   if (minPrice) { where += ` AND price >= ?`; params.push(parseFloat(minPrice)) }
   if (maxPrice) { where += ` AND price <= ?`; params.push(parseFloat(maxPrice)) }
-  if (beds) { where += ` AND bedrooms >= ?`; params.push(parseInt(beds)) }
-  if (search) { where += ` AND (title LIKE ? OR location LIKE ? OR area LIKE ? OR city LIKE ?)`; params.push(`%${search}%`, `%${search}%`, `%${search}%`, `%${search}%`) }
+  if (beds) { where += ` AND bedrooms >= ?`; params.push(parseInt(beds, 10)) }
+  if (baths) { where += ` AND bathrooms >= ?`; params.push(parseInt(baths, 10)) }
+  if (verified === '1') { where += ` AND COALESCE(is_verified, 0) = 1` }
+  if (search) {
+    where += ` AND (title LIKE ? OR location LIKE ? OR area LIKE ? OR city LIKE ? OR country LIKE ? OR description LIKE ?)`
+    params.push(`%${search}%`, `%${search}%`, `%${search}%`, `%${search}%`, `%${search}%`, `%${search}%`)
+  }
+
+  let orderBy = `ORDER BY is_featured DESC, COALESCE(is_verified,0) DESC, created_at DESC`
+  if (sort === 'newest') orderBy = `ORDER BY created_at DESC`
+  else if (sort === 'price_asc') orderBy = `ORDER BY price ASC, created_at DESC`
+  else if (sort === 'price_desc') orderBy = `ORDER BY price DESC, created_at DESC`
 
   let properties: any[] = []
+  let featuredProps: any[] = []
+  let verifiedProps: any[] = []
+  let recentProps: any[] = []
   let total = 0
   let sidebarAds: any[] = []
 
   try {
     const countResult = await db.prepare(`SELECT COUNT(*) as cnt FROM properties ${where}`).bind(...params).first() as any
-    total = countResult?.cnt || 0
+    total = Number(countResult?.cnt || 0)
 
     const offset = (page - 1) * limit
     const result = await db.prepare(
-      `SELECT * FROM properties ${where} ORDER BY is_featured DESC, created_at DESC LIMIT ? OFFSET ?`
+      `SELECT * FROM properties ${where} ${orderBy} LIMIT ? OFFSET ?`
     ).bind(...params, limit, offset).all()
     properties = result.results || []
+
+    featuredProps = ((await db.prepare(
+      `SELECT * FROM properties WHERE status = 'active' AND LOWER(TRIM(COALESCE(category,''))) NOT IN ('short-let','shortlet','short let') AND is_featured = 1 ORDER BY COALESCE(is_verified,0) DESC, created_at DESC LIMIT 6`
+    ).all()).results || []) as any[]
+
+    verifiedProps = ((await db.prepare(
+      `SELECT * FROM properties WHERE status = 'active' AND LOWER(TRIM(COALESCE(category,''))) NOT IN ('short-let','shortlet','short let') AND COALESCE(is_verified,0) = 1 ORDER BY created_at DESC LIMIT 6`
+    ).all()).results || []) as any[]
+
+    recentProps = ((await db.prepare(
+      `SELECT * FROM properties WHERE status = 'active' AND LOWER(TRIM(COALESCE(category,''))) NOT IN ('short-let','shortlet','short let') ORDER BY created_at DESC LIMIT 6`
+    ).all()).results || []) as any[]
 
     const adsResult = await db.prepare(`SELECT * FROM ads WHERE is_active = 1 AND position = 'sidebar' ORDER BY created_at DESC LIMIT 2`).all()
     sidebarAds = adsResult.results || []
   } catch (e) {}
 
-  return c.html(propertiesPage(properties, total, page, limit, { category, area, type, minPrice, maxPrice, beds, search }, sidebarAds, settings))
+  const hasActiveFilter = Boolean(search || category || country || area || type || minPrice || maxPrice || beds || baths || verified === '1' || (sort && sort !== 'featured'))
+
+  return c.html(renderMarketplacePropertiesPage(getMarketplaceDeps(), {
+    properties,
+    featuredProps,
+    verifiedProps,
+    recentProps,
+    total,
+    page,
+    limit,
+    filters: { search, category, country, area, type, minPrice, maxPrice, beds, baths, verified, sort },
+    hasActiveFilter,
+    sidebarAds,
+    settings,
+  }))
 })
 
 // ========== LISTINGS PAGE ==========
@@ -296,6 +344,7 @@ app.get('/shortlets', async (c) => {
 // ========== SINGLE PROPERTY PAGE ==========
 app.get('/property/:id', async (c) => {
   const db = c.env.DB
+  await ensureMarketplaceSchema(db)
   const id = c.req.param('id')
   if (id === 'PC-ENUGU-01') {
     return c.redirect('/property/richgate-apartments-enugu', 301)
@@ -311,9 +360,14 @@ app.get('/property/:id', async (c) => {
   try {
     property = await db.prepare(`SELECT * FROM properties WHERE listing_id = ? OR id = ?`).bind(id, id).first()
     if (property) {
-      await db.prepare(`UPDATE properties SET views = views + 1 WHERE id = ?`).bind(property.id).run()
+      if ((property.status === 'pending' || property.status === 'rejected') && !hasAdminCookie(c)) {
+        return c.html(notFoundPage(settings), 404)
+      }
+      await db.prepare(`UPDATE properties SET views = COALESCE(views, 0) + 1 WHERE id = ?`).bind(property.id).run()
       if (property.agent_id) {
         agent = await db.prepare(`SELECT * FROM agents WHERE id = ?`).bind(property.agent_id).first()
+      } else if (property.owner_user_id) {
+        agent = await db.prepare(`SELECT * FROM agents WHERE user_id = ?`).bind(property.owner_user_id).first()
       }
       similar = (await db.prepare(
         `SELECT * FROM properties WHERE category = ? AND status = 'active' AND id != ? LIMIT 4`
@@ -710,6 +764,7 @@ app.get('/admin/logout', (c) => {
 
 app.get('/admin/dashboard', async (c) => {
   const db = c.env.DB
+  await ensureMarketplaceSchema(db)
   let stats = { properties: 0, featured: 0, shortlets: 0, inquiries: 0, agents: 0, bookings: 0, blogs: 0, tours: 0, submissions: 0, propertyRequests: 0 }
   let recentProperties: any[] = []
   let recentInquiries: any[] = []
@@ -1101,11 +1156,12 @@ app.get('/api/media/:id', async (c) => {
   try {
     let row: any = null
     try {
-      row = await db.prepare(`SELECT mime_type, file_url, image_blob FROM media_uploads WHERE id = ?`).bind(id).first()
+      row = await db.prepare(`SELECT mime_type, file_url, image_blob, uploader_type FROM media_uploads WHERE id = ?`).bind(id).first()
     } catch {
-      row = await db.prepare(`SELECT mime_type, file_url FROM media_uploads WHERE id = ?`).bind(id).first()
+      row = await db.prepare(`SELECT mime_type, file_url, uploader_type FROM media_uploads WHERE id = ?`).bind(id).first()
     }
     if (!row) return c.text('Media not found', 404)
+    if (row.uploader_type === 'partner_id_doc') return c.text('Forbidden', 403)
 
     // 1. Serve directly from binary BLOB column in SQLite/D1 when available
     const blobBytes = normalizeBlobBytes(row.image_blob)
@@ -2614,7 +2670,7 @@ app.post('/api/admin/nav-toggles', async (c) => {
     return c.json({
       success: true,
       toggles: {
-        nav_show_properties: settings.nav_show_properties === '1' ? '1' : '0',
+        nav_show_properties: settings.nav_show_properties !== '0' ? '1' : '0',
         nav_show_listings: settings.nav_show_listings === '1' ? '1' : '0',
         nav_show_shortlets: settings.nav_show_shortlets === '1' ? '1' : '0',
       }
@@ -2769,11 +2825,17 @@ app.post('/api/ads/:id/click', async (c) => {
 // API: Submit Inquiry
 app.post('/api/inquiries', async (c) => {
   const db = c.env.DB
+  await ensureMarketplaceSchema(db)
   const body = await c.req.json()
   try {
+    let assignedAgentId: number | null = null
+    if (body.property_id) {
+      const pRow = await db.prepare(`SELECT agent_id FROM properties WHERE id = ?`).bind(body.property_id).first() as any
+      if (pRow?.agent_id) assignedAgentId = Number(pRow.agent_id)
+    }
     await db.prepare(
-      `INSERT INTO inquiries (property_id, property_listing_id, full_name, phone, email, message, inquiry_type) VALUES (?,?,?,?,?,?,?)`
-    ).bind(body.property_id||null, body.listing_id||'', body.name, body.phone, body.email||'', body.message||'', body.type||'callback').run()
+      `INSERT INTO inquiries (property_id, property_listing_id, assigned_agent_id, full_name, phone, email, message, inquiry_type) VALUES (?,?,?,?,?,?,?,?)`
+    ).bind(body.property_id||null, body.listing_id||'', assignedAgentId, body.name, body.phone, body.email||'', body.message||'', body.type||'callback').run()
     return c.json({ success: true })
   } catch (e) {
     return c.json({ success: false, error: 'Failed to submit' })
@@ -3429,6 +3491,24 @@ app.get('/careers', async (c) => {
   return c.html(careersPage(jobs, settings))
 })
 
+function getMarketplaceDeps() {
+  return {
+    layout,
+    adminLayout,
+    notFoundPage,
+    getSiteSettings,
+    getPublicSectionToggles,
+    propertyCard,
+    adBanner,
+    hasAdminCookie,
+    saveImageToMediaUploads,
+    firstStr,
+    getImages,
+  }
+}
+
+registerMarketplaceRoutes(app, getMarketplaceDeps())
+
 app.notFound(async (c) => {
   const settings = await getSiteSettings(c.env.DB)
   return c.html(notFoundPage(settings), 404)
@@ -3439,12 +3519,8 @@ export default app
 // ==========================================
 // HELPER FUNCTIONS
 // ==========================================
-function formatPrice(price: number, period: string, category: string): string {
-  const fmt = new Intl.NumberFormat('en-NG', { style: 'currency', currency: 'NGN', minimumFractionDigits: 0 }).format(price)
-  if (category === 'short-let') return `${fmt}/night`
-  if (period === 'year') return `${fmt}/year`
-  if (period === 'month') return `${fmt}/month`
-  return fmt
+function formatPrice(price: number, period: string, category: string, currency: string = 'NGN'): string {
+  return formatMultiPrice(price, period, category, currency)
 }
 
 function getImages(prop: any): string[] {
@@ -3498,11 +3574,19 @@ function categoryBadge(cat: string): string {
 }
 
 function propertyCard(prop: any): string {
+  return renderPropertyCard(prop, false)
+}
+
+function homePropertyCard(prop: any): string {
+  return renderPropertyCard(prop, true)
+}
+
+function renderPropertyCard(prop: any, hideVerified: boolean = false): string {
   const imgs = getImages(prop)
   const displayPrice = prop.category === 'short-let' && prop.min_room_price
     ? prop.min_room_price
     : prop.price
-  const price = formatPrice(displayPrice, prop.price_period, prop.category)
+  const price = formatPrice(displayPrice, prop.price_period, prop.category, prop.currency || 'NGN')
   const pricePrefix = prop.category === 'short-let' && prop.min_room_price ? 'From ' : ''
   const catLabelMap: Record<string, string> = {
     'buy': 'For Sale',
@@ -3516,7 +3600,8 @@ function propertyCard(prop: any): string {
     ? `<img src="${escHtml(imgs[0])}" alt="${escHtml(prop.title)}" class="absolute inset-0 w-full h-full object-cover group-hover:scale-105 transition-transform duration-500" loading="lazy" onerror="this.style.display='none';this.nextElementSibling.style.display='flex'" /><div class="absolute inset-0 flex-col items-center justify-center bg-gradient-to-br from-[#051C12] to-[#0B1F3A] text-white/60" style="display:none;"><i class='fas fa-building text-3xl mb-2 text-[#C9A84C]'></i><span class='text-xs font-medium tracking-wide uppercase'>PureCrest Residence</span></div>`
     : `<div class="absolute inset-0 flex flex-col items-center justify-center bg-gradient-to-br from-[#051C12] to-[#0B1F3A] text-white/60"><i class='fas fa-building text-3xl mb-2 text-[#C9A84C]'></i><span class='text-xs font-medium tracking-wide uppercase'>PureCrest Residence</span></div>`
 
-  const locDisplay = `${prop.area || ''}${prop.city ? (prop.area ? ', ' : '') + prop.city : ''}` || prop.location || 'Nigeria'
+  const locParts = [prop.area, prop.city, (prop.country && prop.country !== 'Nigeria') ? prop.country : ''].filter(Boolean)
+  const locDisplay = locParts.join(', ') || prop.location || 'Nigeria'
   const specs: string[] = []
   if (prop.rooms_count && Number(prop.rooms_count) > 0) specs.push(`${prop.rooms_count} Room Types`)
   if (prop.category !== 'land' && prop.category !== 'short-let' && prop.bedrooms > 0) specs.push(`${prop.bedrooms} Bed`)
@@ -3529,7 +3614,7 @@ function propertyCard(prop: any): string {
       <div class="relative overflow-hidden bg-[#051C12]" style="padding-top:66.67%;">
         ${cardImg}
         <div class="absolute inset-x-0 bottom-0 h-16 bg-gradient-to-t from-black/55 to-transparent pointer-events-none"></div>
-        <div class="absolute top-3 left-3 flex items-center gap-1.5">
+        <div class="absolute top-3 left-3 flex items-center gap-1.5 flex-wrap">
           <span class="text-[11px] font-bold uppercase tracking-wider px-2.5 py-1 rounded bg-[#051C12]/90 text-white backdrop-blur-sm">${escHtml(catLabel)}</span>
           ${prop.is_featured ? '<span class="text-[11px] font-bold uppercase tracking-wider px-2.5 py-1 rounded bg-[#C9A84C] text-[#051C12]">Featured</span>' : ''}
         </div>
@@ -3544,7 +3629,7 @@ function propertyCard(prop: any): string {
           <span class="truncate">${escHtml(locDisplay)}</span>
         </p>
         <div class="mt-auto pt-3 border-t border-gray-100 text-xs text-gray-500 font-medium tabular-nums">
-          ${specs.length > 0 ? specs.join(' · ') : (prop.category === 'land' ? 'Verified Land Title' : 'Available Now')}
+          ${specs.length > 0 ? specs.join(' · ') : (prop.category === 'land' ? 'Land Title' : 'Available Now')}
         </div>
       </div>
     </a>
@@ -3572,16 +3657,16 @@ function adBanner(ad: any): string {
 // ==========================================
 function layout(title: string, content: string, extraHead: string = '', settings: Record<string, string> = {}, seo: { description?: string, keywords?: string, path?: string } = {}): string {
   const logoText = settings.logo_text || 'PureCrest'
-  const logoSub = settings.logo_subtitle || 'Hospitality · Property · Solutions'
+  const logoSub = settings.logo_subtitle || 'Hospitality · Property · Real Estate'
   const waNum = settings.whatsapp_number || '+2349130403970'
   const email = settings.contact_email || 'hello@purecrest.ng'
   const fbUrl = settings.facebook_url || '#'
   const igUrl = settings.instagram_url || '#'
   const twUrl = settings.twitter_url || '#'
   const waUrl = settings.whatsapp_url || '#'
-  const footerTagline = settings.footer_tagline || 'Purecrest is a diversified company delivering world-class hospitality and real estate solutions across Nigeria.'
+  const footerTagline = settings.footer_tagline || 'Purecrest is a Hospitality, Property and Real Estate company delivering hotel management, PMS software, direct booking websites, and verified real estate listings across Nigeria and international markets.'
 
-  const metaDescription = seo.description || "Purecrest — Nigeria's leading hospitality management, OTA listing optimization, hotel software, and real estate solutions provider. Hotel management, short-let operations, virtual support, and property services across Nigeria."
+  const metaDescription = seo.description || "Purecrest — Hospitality, Property and Real Estate marketplace, hotel management, OTA listing optimization, direct booking websites, and verified properties for sale, rent, and shortlet in Nigeria and international markets."
   const metaKeywords = seo.keywords || 'hospitality management Nigeria, OTA listing optimization, Airbnb management Nigeria, Booking.com listing management, short let management Nigeria, hospitality virtual support, property management Nigeria, hotel management Africa, serviced apartments Nigeria, real estate Abuja, vacation rental management, Purecrest, buy property Nigeria, rent apartment Nigeria, Airbnb optimization Nigeria, revenue management hospitality, real estate solutions, hospitality solutions Nigeria'
   const canonicalUrl = `https://www.purecrest.ng${seo.path || '/'}`
 
@@ -3846,9 +3931,8 @@ function layout(title: string, content: string, extraHead: string = '', settings
 <header style="background: var(--forest); position: sticky; top: 0; z-index: 50; box-shadow: 0 1px 0 rgba(255,255,255,0.08);">
   <div class="max-w-7xl mx-auto px-6 py-4 flex items-center justify-between gap-6">
     <!-- Logo -->
-    <a href="/" style="text-decoration:none; display:flex; align-items:center; gap:10px; flex-shrink:0;">
+    <a href="/" style="text-decoration:none; display:flex; align-items:center; gap:10px; flex-shrink:0;" aria-label="Purecrest Home">
       <img src="${LOGO_DATA_URL}" alt="Purecrest Logo" style="height:44px;width:auto;object-fit:contain;flex-shrink:0;" />
-      <span style="font-family:'DM Serif Display',serif; font-size:1.25rem; color:#fff; letter-spacing:0.04em; font-weight:400;">Purecrest</span>
     </a>
     <!-- Desktop Nav -->
     ${(() => {
@@ -3856,9 +3940,6 @@ function layout(title: string, content: string, extraHead: string = '', settings
       return `
     <nav class="hidden lg:flex items-center gap-5">
       <a href="/" class="nav-link">Home</a>
-      ${showProperties ? `<a href="/properties" class="nav-link">Properties</a>` : ''}
-      ${showListings ? `<a href="/listings" class="nav-link">Listings</a>` : ''}
-      ${showShortlets ? `<a href="/shortlets" class="nav-link">Short Lets</a>` : ''}
       <div style="position:relative;" class="group">
         <a href="/services" class="nav-link flex items-center gap-1">Services <i class="fas fa-chevron-down" style="font-size:0.6rem;"></i></a>
         <div style="position:absolute;top:100%;left:0;min-width:260px;background:var(--forest-mid);border:1px solid rgba(201,168,76,0.2);border-radius:8px;padding:8px 0;z-index:100;opacity:0;pointer-events:none;transform:translateY(8px);transition:all 0.2s;" id="servicesDropdown">
@@ -3872,12 +3953,17 @@ function layout(title: string, content: string, extraHead: string = '', settings
           <a href="/training" style="display:block;padding:10px 18px;font-size:0.85rem;color:var(--gold);font-family:'Plus Jakarta Sans',sans-serif;text-decoration:none;transition:color 0.2s;" onmouseover="this.style.color='#fff'" onmouseout="this.style.color='var(--gold)'"><i class="fas fa-graduation-cap" style="font-size:0.75rem;margin-right:6px;"></i>Hospitality Training</a>
         </div>
       </div>
+      ${showProperties ? `<a href="/properties" class="nav-link">Properties</a>` : ''}
+      ${showListings ? `<a href="/listings" class="nav-link">Listings</a>` : ''}
+      ${showShortlets ? `<a href="/shortlets" class="nav-link">Short Lets</a>` : ''}
+      <a href="/agents" class="nav-link">Agents</a>
+      <a href="/portal" class="nav-link">Partner Portal</a>
       <a href="/about" class="nav-link">About</a>
       <a href="/contact" class="nav-link">Contact</a>
     </nav>
     <!-- CTA -->
     <div class="flex items-center gap-3">
-      <a href="/submit-property" class="btn-cta hidden lg:inline-flex"><i class="fas fa-list" style="font-size:0.7rem;"></i> List Property</a>
+      <a href="/portal/properties/new" class="btn-cta hidden lg:inline-flex"><i class="fas fa-plus" style="font-size:0.7rem;"></i> List Property</a>
       <button id="mobileMenuBtn" class="lg:hidden p-2 rounded" style="color:#e8e8e4;" aria-label="Menu">
         <svg class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 6h16M4 12h16M4 18h16"/></svg>
       </button>
@@ -3887,14 +3973,18 @@ function layout(title: string, content: string, extraHead: string = '', settings
   <div id="mobileMenu" class="hidden lg:hidden border-t px-4 pb-5 pt-3" style="background:var(--forest-mid);border-color:rgba(255,255,255,0.08);">
     <nav class="flex flex-col gap-0">
       <a href="/" class="nav-link py-3 border-b" style="border-color:rgba(255,255,255,0.07);">Home</a>
+      <a href="/services" class="nav-link py-3 border-b" style="border-color:rgba(255,255,255,0.07);">Services</a>
+      <a href="/hospitality" class="nav-link py-3 border-b pl-3" style="border-color:rgba(255,255,255,0.07);">Hospitality Management</a>
+      <a href="/ota-listing" class="nav-link py-3 border-b pl-3" style="border-color:rgba(255,255,255,0.07);">OTA Listing Optimization</a>
+      <a href="/virtual-support" class="nav-link py-3 border-b pl-3" style="border-color:rgba(255,255,255,0.07);">Virtual Support</a>
+      <a href="/technology" class="nav-link py-3 border-b pl-3" style="border-color:rgba(255,255,255,0.07);">Technology</a>
+      <a href="/training" class="nav-link py-3 border-b pl-3" style="border-color:rgba(255,255,255,0.07);color:var(--gold);"><i class="fas fa-graduation-cap" style="font-size:0.75rem;margin-right:4px;"></i>Training</a>
       ${showProperties ? `<a href="/properties" class="nav-link py-3 border-b" style="border-color:rgba(255,255,255,0.07);">Properties</a>` : ''}
       ${showListings ? `<a href="/listings" class="nav-link py-3 border-b" style="border-color:rgba(255,255,255,0.07);">Listings</a>` : ''}
       ${showShortlets ? `<a href="/shortlets" class="nav-link py-3 border-b" style="border-color:rgba(255,255,255,0.07);">Short Lets</a>` : ''}
-      <a href="/hospitality" class="nav-link py-3 border-b" style="border-color:rgba(255,255,255,0.07);">Hospitality Management</a>
-      <a href="/ota-listing" class="nav-link py-3 border-b" style="border-color:rgba(255,255,255,0.07);">OTA Listing Optimization</a>
-      <a href="/virtual-support" class="nav-link py-3 border-b" style="border-color:rgba(255,255,255,0.07);">Virtual Support</a>
-      <a href="/technology" class="nav-link py-3 border-b" style="border-color:rgba(255,255,255,0.07);">Technology</a>
-      <a href="/training" class="nav-link py-3 border-b" style="border-color:rgba(255,255,255,0.07);color:var(--gold);"><i class="fas fa-graduation-cap" style="font-size:0.75rem;margin-right:4px;"></i>Training</a>
+      <a href="/agents" class="nav-link py-3 border-b" style="border-color:rgba(255,255,255,0.07);">Verified Agents</a>
+      <a href="/portal" class="nav-link py-3 border-b" style="border-color:rgba(255,255,255,0.07);color:var(--gold);">Owner &amp; Agent Portal</a>
+      <a href="/portal/properties/new" class="nav-link py-3 border-b" style="border-color:rgba(255,255,255,0.07);">List Your Property</a>
       <a href="/about" class="nav-link py-3 border-b" style="border-color:rgba(255,255,255,0.07);">About</a>
       <a href="/admin/dashboard" class="nav-link py-3 border-b" style="border-color:rgba(255,255,255,0.07);">Admin Dashboard</a>
       <a href="/admin/login" class="nav-link py-3 border-b" style="border-color:rgba(255,255,255,0.07);color:var(--gold);">Admin Login</a>
@@ -3912,9 +4002,8 @@ ${content}
     <div class="grid grid-cols-1 md:grid-cols-4 gap-12 mb-12 footer-grid">
       <!-- Brand -->
       <div>
-        <a href="/" style="text-decoration:none; display:flex; align-items:center; gap:12px; margin-bottom:20px;">
+        <a href="/" style="text-decoration:none; display:flex; align-items:center; gap:12px; margin-bottom:20px;" aria-label="Purecrest Home">
           <img src="${LOGO_DATA_URL}" alt="Purecrest Logo" style="height:44px;width:auto;object-fit:contain;flex-shrink:0;" />
-          <span style="font-family:'DM Serif Display',serif; font-size:1.2rem; color:#fff; font-weight:400;">Purecrest</span>
         </a>
         <p style="font-size:0.875rem; line-height:1.8; margin-bottom:20px; color:#8a9688;">${footerTagline}</p>
         <div style="display:flex; gap:10px;">
@@ -3927,7 +4016,19 @@ ${content}
       <div>
         <h4 style="color:#fff; font-family:'Plus Jakarta Sans',sans-serif; font-weight:600; font-size:0.875rem; letter-spacing:0.05em; margin-bottom:20px;">Quick Links</h4>
         <ul style="list-style:none; padding:0; margin:0; space-y:10px;">
-          ${[['About Us','/about'],['Our Services','/services'],['Hospitality','/hospitality'],['Blog','/blog'],['Virtual Support','/virtual-support'],['Technology','/technology'],['Contact Us','/contact'],['Admin Dashboard','/admin/dashboard'],['Admin Login','/admin/login']].map(([label,href])=>`<li style="margin-bottom:10px;"><a href="${href}" style="color:#8a9688;font-size:0.875rem;font-family:'Plus Jakarta Sans',sans-serif;text-decoration:none;transition:color 0.2s;" onmouseover="this.style.color='var(--gold)'" onmouseout="this.style.color='#8a9688'">${label}</a></li>`).join('')}
+          ${[
+            ...(getPublicSectionToggles(settings).showProperties ? [['Properties Marketplace','/properties']] : []),
+            ['Verified Agents','/agents'],
+            ['Owner & Agent Portal','/portal'],
+            ['List a Property','/portal/properties/new'],
+            ['About Us','/about'],
+            ['Our Services','/services'],
+            ['Hospitality','/hospitality'],
+            ['Blog','/blog'],
+            ['Virtual Support','/virtual-support'],
+            ['Technology','/technology'],
+            ['Contact Us','/contact'],
+          ].map(([label,href])=>`<li style="margin-bottom:10px;"><a href="${href}" style="color:#8a9688;font-size:0.875rem;font-family:'Plus Jakarta Sans',sans-serif;text-decoration:none;transition:color 0.2s;" onmouseover="this.style.color='var(--gold)'" onmouseout="this.style.color='#8a9688'">${label}</a></li>`).join('')}
         </ul>
       </div>
       <!-- Our Services -->
@@ -4071,17 +4172,17 @@ ${content}
 function homePage(featured: any[], recent: any[], settings: Record<string, string>, ads: any[], recentPosts: any[] = []): string {
   const rawHeroTitle = (settings.hero_title || '').trim()
   const heroTitleHtml = formatMultiline(
-    !rawHeroTitle || rawHeroTitle.replace(/\s+/g, ' ').includes('Find Your Premium Property') ? 'Hospitality & Property\nManagement' : rawHeroTitle,
-    'Hospitality & Property\nManagement'
+    !rawHeroTitle || rawHeroTitle.replace(/\s+/g, ' ').includes('Find Your Premium Property') ? 'Hospitality, Property\n& Real Estate' : rawHeroTitle,
+    'Hospitality, Property\n& Real Estate'
   )
-  const heroSubtitle = escHtml((settings.hero_subtitle && settings.hero_subtitle.trim()) || 'Purecrest delivers premier hotel & short-let management, property sales, leasing, and hospitality software across Nigeria — helping property owners maximize returns and guests enjoy exceptional stays.')
-  const heroBg = settings.hero_bg_image && settings.hero_bg_image !== '/static/hero-bg.jpg' && !settings.hero_bg_image.startsWith('/src/')
+  const heroSubtitle = escHtml((settings.hero_subtitle && settings.hero_subtitle.trim()) || 'Purecrest delivers premier hotel & short-let management, verified real estate listings for sale and rent across Nigeria & international markets, and hospitality software built to maximize returns.')
+  const heroBg = settings.hero_bg_image && settings.hero_bg_image !== '/static/hero-bg.jpg' && settings.hero_bg_image !== '/assets/images/hero_purecrest_hospitality_1795928124148.jpg' && !settings.hero_bg_image.startsWith('/src/')
     ? settings.hero_bg_image
-    : '/assets/images/hero_purecrest_hospitality_1795928124148.jpg'
-  const heroCta1Text = escHtml('Our Services')
-  const heroCta1Url = escHtml('/services')
-  const heroCta2Text = escHtml('Contact Us')
-  const heroCta2Url = escHtml('/contact')
+    : '/assets/images/purecrest_hero_architecture_1796207423964.jpg'
+  const heroCta1Text = escHtml('Contact Us')
+  const heroCta1Url = escHtml('/contact')
+  const heroCta2Text = escHtml('Our Services')
+  const heroCta2Url = escHtml('/services')
 
   // Identify Richgate Apartments Enugu spotlight property for the Featured Residences section below
   const richgateProp = featured.find((p: any) => p.listing_id === 'richgate-apartments-enugu' || p.listing_id === 'PC-ENUGU-01' || (p.title || '').toLowerCase().includes('richgate'))
@@ -4113,8 +4214,9 @@ function homePage(featured: any[], recent: any[], settings: Record<string, strin
   const content = `
   <!-- HERO SECTION: Hospitality & Property Management -->
   <section class="hero-home-section" style="background:#141517; position:relative; overflow:hidden; min-height:520px; display:flex; align-items:center;">
-    <img src="${escHtml(heroBg)}" alt="Purecrest Hospitality and Property Management" style="position:absolute; inset:0; width:100%; height:100%; object-fit:cover; object-position:center;" onerror="this.src='/assets/images/hero_purecrest_hospitality_1795928124148.jpg'" />
-    <div style="position:absolute; inset:0; background:linear-gradient(95deg, rgba(16,17,19,0.80) 0%, rgba(16,17,19,0.52) 55%, rgba(16,17,19,0.18) 100%);"></div>
+    <img src="${escHtml(heroBg)}" referrerpolicy="no-referrer" alt="Purecrest Hospitality and Property Management" style="position:absolute; inset:0; width:100%; height:100%; object-fit:cover; object-position:center; filter:blur(3px); -webkit-filter:blur(3px); transform:scale(1.04);" onerror="this.src='/assets/images/purecrest_hero_architecture_1796207423964.jpg'" />
+    <div style="position:absolute; inset:0; background:linear-gradient(95deg, rgba(16,17,19,0.82) 0%, rgba(16,17,19,0.52) 45%, rgba(16,17,19,0.08) 100%);"></div>
+    <div style="position:absolute; inset:0; backdrop-filter:blur(8px); -webkit-backdrop-filter:blur(8px); -webkit-mask-image:linear-gradient(95deg, #000 0%, #000 38%, transparent 78%); mask-image:linear-gradient(95deg, #000 0%, #000 38%, transparent 78%); pointer-events:none;"></div>
 
     <div class="max-w-7xl mx-auto px-6 w-full hero-home-inner" style="position:relative; z-index:2; padding-top:88px; padding-bottom:94px;">
       <div style="max-width:740px;">
@@ -4151,6 +4253,7 @@ function homePage(featured: any[], recent: any[], settings: Record<string, strin
               <option value="buy">For Sale</option>
               <option value="rent">For Rent</option>
               <option value="land">Land</option>
+              <option value="commercial">Commercial</option>
             </select>
           </div>
           <div>
@@ -4261,8 +4364,6 @@ function homePage(featured: any[], recent: any[], settings: Record<string, strin
                 <span style="background:var(--gold); color:#141517; font-family:'Plus Jakarta Sans',sans-serif; font-size:0.68rem; font-weight:700; letter-spacing:0.08em; text-transform:uppercase; padding:5px 11px; border-radius:4px;">Featured Shortlet</span>
                 <span style="background:rgba(16,17,19,0.78); color:#fff; font-family:'Plus Jakarta Sans',sans-serif; font-size:0.68rem; font-weight:600; padding:5px 11px; border-radius:4px;">${escHtml((richgateProp.area || 'Thinkers Corner') + ' · ' + (richgateProp.city || 'Enugu'))}</span>
               </div>
-              ${richgateSlideImgs.length > 1 ? `
-              <span id="richgateSlideCounter" style="background:rgba(16,17,19,0.78); border:1px solid rgba(255,255,255,0.18); color:#fff; font-family:'Plus Jakarta Sans',sans-serif; font-size:0.68rem; font-weight:700; padding:4px 10px; border-radius:4px;" class="tabular-nums">1 / ${richgateSlideImgs.length}</span>` : ''}
             </div>
 
             ${richgateSlideImgs.length > 1 ? `
@@ -4276,17 +4377,12 @@ function homePage(featured: any[], recent: any[], settings: Record<string, strin
             <div style="position:absolute; bottom:16px; left:20px; right:20px; color:#fff; z-index:4; display:flex; align-items:flex-end; justify-content:space-between; gap:12px; flex-wrap:wrap; pointer-events:none;">
               <div>
                 <p style="font-family:'Plus Jakarta Sans',sans-serif; font-size:0.75rem; color:rgba(255,255,255,0.84); margin:0 0 4px;">
-                  24/7 Power &amp; Solar · Starlink Fibre WiFi · VIP Concierge · Daily Housekeeping
+                  24/7 Power &amp; Solar · WiFi · VIP Concierge · Daily Housekeeping
                 </p>
                 <p style="font-family:'DM Serif Display',serif; font-size:1.55rem; margin:0;" class="tabular-nums">
                   From ₦${Number(richgateStartPrice).toLocaleString('en-NG')} <span style="font-family:'Plus Jakarta Sans',sans-serif; font-size:0.85rem; font-weight:400; color:rgba(255,255,255,0.75);">/ night</span>
                 </p>
               </div>
-              ${richgateSlideImgs.length > 1 ? `
-              <div style="display:flex; align-items:center; gap:6px; pointer-events:auto; padding-bottom:4px;" role="tablist" aria-label="Richgate photo slides">
-                ${richgateSlideImgs.map((_: string, idx: number) => `
-                <button type="button" onclick="goRichgateSlide(${idx}, event)" data-richgate-dot="${idx}" aria-label="Show slide ${idx + 1}" style="height:6px; width:${idx === 0 ? '20px' : '7px'}; border-radius:4px; border:none; padding:0; cursor:pointer; background:${idx === 0 ? '#C9A84C' : 'rgba(255,255,255,0.45)'}; transition:all 0.25s ease;"></button>`).join('')}
-              </div>` : ''}
             </div>
           </div>
 
@@ -4353,7 +4449,7 @@ function homePage(featured: any[], recent: any[], settings: Record<string, strin
 
       ${otherFeatured.length > 0 ? `
       <div id="homeFeaturedGrid" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
-        ${otherFeatured.slice(0, 6).map(propertyCard).join('')}
+        ${otherFeatured.slice(0, 6).map(homePropertyCard).join('')}
       </div>` : ''}
     </div>
   </section>
@@ -4373,8 +4469,6 @@ function homePage(featured: any[], recent: any[], settings: Record<string, strin
     (function() {
       var slides = document.querySelectorAll('#richgateHeroSlider .richgate-slide-img');
       if (!slides || slides.length <= 1) return;
-      var dots = document.querySelectorAll('#richgateHeroSlider [data-richgate-dot]');
-      var counter = document.getElementById('richgateSlideCounter');
       var slider = document.getElementById('richgateHeroSlider');
       var currentIdx = 0;
       var total = slides.length;
@@ -4387,12 +4481,7 @@ function homePage(featured: any[], recent: any[], settings: Record<string, strin
           var isActive = (i === currentIdx);
           slides[i].style.opacity = isActive ? '1' : '0';
           slides[i].style.zIndex = isActive ? '1' : '0';
-          if (dots[i]) {
-            dots[i].style.width = isActive ? '20px' : '7px';
-            dots[i].style.background = isActive ? '#C9A84C' : 'rgba(255,255,255,0.45)';
-          }
         }
-        if (counter) counter.textContent = (currentIdx + 1) + ' / ' + total;
       }
 
       function startAuto() {
@@ -4439,6 +4528,50 @@ function homePage(featured: any[], recent: any[], settings: Record<string, strin
       startAuto();
     })();
   </script>
+
+  <!-- REAL ESTATE MARKETPLACE INTEGRATION SECTION -->
+  <section id="real-estate-marketplace" style="background:var(--cream); padding:72px 0; border-top:1px solid #ebe7df;">
+    <div class="max-w-7xl mx-auto px-6">
+      <div class="flex flex-col md:flex-row md:items-end justify-between gap-4 mb-8">
+        <div>
+          <p style="font-family:'Plus Jakarta Sans',sans-serif; font-size:0.72rem; font-weight:700; letter-spacing:0.18em; text-transform:uppercase; color:var(--gold-dark); margin-bottom:8px;">Real Estate Marketplace</p>
+          <h2 style="font-family:'DM Serif Display',serif; font-size:clamp(1.85rem,3.4vw,2.65rem); color:#141517; margin:0; font-weight:400; line-height:1.12; text-wrap:balance;">Properties &amp; Partner Listings</h2>
+        </div>
+        <div class="flex flex-wrap items-center gap-3">
+          <a href="/properties" class="btn-primary whitespace-nowrap shrink-0">Explore Marketplace <i class="fas fa-arrow-right text-xs"></i></a>
+          <a href="/portal/register" class="whitespace-nowrap shrink-0 inline-flex items-center gap-2 px-5 py-3 rounded border border-[#d1cdc3] bg-white text-[#141517] hover:border-[#141517] transition-colors text-xs font-bold" style="text-decoration:none;">Owner &amp; Agent Portal</a>
+        </div>
+      </div>
+
+      <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 mb-8">
+        ${[
+          { href: '/properties?category=buy', title: 'Homes & Estates For Sale', desc: 'Residences across Lagos, Abuja, Port Harcourt, Enugu & international cities.', icon: 'fa-home' },
+          { href: '/properties?category=rent', title: 'Apartments & Leases', desc: 'Annual residential rentals and corporate accommodation from vetted owners & agents.', icon: 'fa-key' },
+          { href: '/properties?category=land', title: 'Land & Commercial Plots', desc: 'Titled land, commercial complexes, offices & investment developments.', icon: 'fa-map-marked-alt' },
+        ].map((card) => `
+        <a href="${card.href}" class="block rounded-xl border border-[#e5e2da] bg-white p-5 hover:border-[#C9A84C] transition-all" style="text-decoration:none;">
+          <i class="fas ${card.icon} text-[#A8883A] text-base mb-3 block"></i>
+          <h3 style="font-family:'DM Serif Display',serif; font-size:1.15rem; color:#141517; margin:0 0 6px; font-weight:400;">${card.title}</h3>
+          <p class="text-xs text-gray-600 leading-relaxed m-0">${card.desc}</p>
+        </a>`).join('')}
+      </div>
+
+      ${(() => {
+        const marketRecent = recent.filter((p: any) => p.listing_id !== richgateProp?.listing_id).slice(0, 3)
+        if (!marketRecent.length) return ''
+        return `
+      <div>
+        <div class="flex items-center justify-between mb-4">
+          <p class="text-xs font-bold uppercase tracking-widest text-gray-500 m-0">Recently Added Marketplace Listings</p>
+          <a href="/properties?sort=newest" class="text-xs font-semibold text-[#141517] hover:text-[#A8883A]" style="text-decoration:none;">Browse All Latest &rarr;</a>
+        </div>
+        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
+          ${marketRecent.map(homePropertyCard).join('')}
+        </div>
+      </div>`
+      })()}
+    </div>
+  </section>
 
   <!-- LET US MANAGE YOUR SHORTLETS OR HOTEL -->
   <section style="background:var(--cream); padding:76px 0; border-top:1px solid #ebe7df; border-bottom:1px solid #ebe7df;">
@@ -5488,7 +5621,10 @@ function propertyDetailPage(prop: any, similar: any[], agent: any, videos: any[]
     allFeatures = [...new Set(facilities)]
   }
 
-  const price = formatPrice(prop.price, prop.price_period, prop.category)
+  const price = formatPrice(prop.price, prop.price_period, prop.category, prop.currency || 'NGN')
+  const waDigits = String(prop.whatsapp_number || agent?.whatsapp || agent?.phone || settings.whatsapp_number || '2349130403970').replace(/[^0-9]/g, '') || '2349130403970'
+  const waEnquiryHref = `https://wa.me/${waDigits}?text=${encodeURIComponent(`Hello, I am interested in ${prop.title || 'this property'} (${prop.listing_id || ''}) on PureCrest.`)}`
+  const agentPhone = String(agent?.phone || prop.whatsapp_number || settings.contact_phone || '+2349130403970').trim()
   const houseRules = (() => { try { return JSON.parse(prop.house_rules || '[]') } catch { return [] } })()
   const today = new Date().toISOString().split('T')[0]
   const tomorrow = new Date(Date.now() + 86400000).toISOString().split('T')[0]
@@ -5619,7 +5755,7 @@ function propertyDetailPage(prop: any, similar: any[], agent: any, videos: any[]
       <button onclick="document.getElementById('mobileEnquiryModal').classList.remove('hidden')" class="flex-1 btn-gold text-white rounded-xl font-semibold text-xs flex flex-col items-center justify-center gap-0.5" style="padding:6px 4px;">
         <i class="fas fa-envelope"></i> Enquiry
       </button>`}
-      <a href="https://wa.me/2349130403970?text=Hello%20Purecrest%2C%20I%20have%20an%20enquiry." target="_blank" rel="noopener" class="flex-1 rounded-xl font-semibold text-xs flex flex-col items-center justify-center gap-0.5 transition-colors" style="background:#25d366; color:#fff; padding:6px 4px; text-decoration:none;">
+      <a href="${waEnquiryHref}" target="_blank" rel="noopener" class="flex-1 rounded-xl font-semibold text-xs flex flex-col items-center justify-center gap-0.5 transition-colors" style="background:#25d366; color:#fff; padding:6px 4px; text-decoration:none;">
         <i class="fab fa-whatsapp"></i> WhatsApp
       </a>
     </div>
@@ -5694,15 +5830,19 @@ function propertyDetailPage(prop: any, similar: any[], agent: any, videos: any[]
         <div class="bg-white rounded-2xl p-4 sm:p-6 shadow-sm mb-4 sm:mb-6">
           <div class="mb-4">
             <div class="flex items-start justify-between gap-2 flex-wrap mb-2">
-              <div>${categoryBadge(prop.category)}</div>
+              <div class="flex items-center gap-2 flex-wrap">
+                ${categoryBadge(prop.category)}
+                ${Number(prop.is_verified) === 1 ? `<span class="text-xs font-semibold px-2.5 py-1 rounded-full bg-emerald-100 text-emerald-800 inline-flex items-center gap-1"><i class="fas fa-check-circle"></i> Verified Listing</span>` : ''}
+                ${(prop.status === 'sold' || prop.status === 'rented') ? `<span class="text-xs font-bold uppercase px-2.5 py-1 rounded-full bg-slate-800 text-white">${escHtml(prop.status)}</span>` : ''}
+              </div>
               <div class="flex-shrink-0">
                 <p class="text-xl sm:text-2xl font-bold leading-tight" style="color: var(--navy);">${price}</p>
               </div>
             </div>
-            <h1 class="banner-h1 text-lg sm:text-2xl font-bold text-gray-900 leading-snug mb-1">${prop.title}</h1>
+            <h1 class="banner-h1 text-lg sm:text-2xl font-bold text-gray-900 leading-snug mb-1">${escHtml(prop.title)}</h1>
             <p class="text-gray-500 flex items-start gap-1 text-sm">
               <i class="fas fa-map-marker-alt mt-0.5 flex-shrink-0" style="color: var(--gold);"></i>
-              <span class="break-words">${prop.address ? prop.address + ', ' : ''}${prop.area}${prop.city ? ', ' + prop.city : ''}</span>
+              <span class="break-words">${escHtml([prop.address, prop.area, prop.city, (prop.country && prop.country !== 'Nigeria') ? prop.country : ''].filter(Boolean).join(', '))}</span>
             </p>
           </div>
 
@@ -6053,10 +6193,10 @@ function propertyDetailPage(prop: any, similar: any[], agent: any, videos: any[]
           <h2 class="banner-h2 text-lg font-bold text-gray-800 mb-3 flex items-center gap-2">
             <i class="fas fa-map-marker-alt" style="color: var(--gold);"></i> Location
           </h2>
-          <p class="text-sm text-gray-500 mb-3">${prop.address ? prop.address + ', ' : ''}${prop.area}${prop.city ? ', ' + prop.city : ''}</p>
+          <p class="text-sm text-gray-500 mb-3">${escHtml([prop.address, prop.area, prop.city, prop.country || 'Nigeria'].filter(Boolean).join(', '))}</p>
           <div class="rounded-xl overflow-hidden border border-gray-100" style="height:250px;">
             <iframe width="100%" height="250" frameborder="0" style="border:0;" loading="lazy" allowfullscreen
-              src="https://maps.google.com/maps?q=${encodeURIComponent((prop.address || prop.area || '') + (prop.city ? ', ' + prop.city : '') + ', Nigeria')}&output=embed&z=15"
+              src="https://maps.google.com/maps?q=${encodeURIComponent([prop.address || prop.area || '', prop.city || '', prop.country || 'Nigeria'].filter(Boolean).join(', '))}&output=embed&z=15"
               title="Property Location Map"></iframe>
           </div>
           <p class="text-xs text-gray-400 mt-2 text-center">Map shows approximate location. Contact us for exact address.</p>
@@ -6614,7 +6754,7 @@ function propertyDetailPage(prop: any, similar: any[], agent: any, videos: any[]
               <p class="text-sm text-gray-500">Our team will contact you soon.</p>
             </div>
             <div class="mt-4 pt-4 border-t">
-              <a href="https://wa.me/2349130403970?text=Hello%20Purecrest%2C%20I%20have%20an%20enquiry." target="_blank" rel="noopener" class="flex items-center justify-center gap-2 w-full border-2 py-2 rounded-xl font-medium hover:bg-gray-50 transition-colors text-sm" style="border-color:#25d366; color:#25d366;">
+              <a href="${waEnquiryHref}" target="_blank" rel="noopener" class="flex items-center justify-center gap-2 w-full border-2 py-2 rounded-xl font-medium hover:bg-gray-50 transition-colors text-sm" style="border-color:#25d366; color:#25d366;">
                 <i class="fab fa-whatsapp"></i> Chat on WhatsApp
               </a>
             </div>
@@ -6629,6 +6769,29 @@ function propertyDetailPage(prop: any, similar: any[], agent: any, videos: any[]
               });
             </script>
           </div>`}
+
+          ${agent ? `
+          <!-- Listed By Agent / Owner / Developer Profile Card -->
+          <div class="bg-white rounded-2xl border border-[#e5e2da] p-5 shadow-sm">
+            <div class="flex items-center gap-3.5 mb-3">
+              <div class="w-12 h-12 rounded-full bg-[#051C12] text-[#C9A84C] overflow-hidden flex items-center justify-center font-bold text-sm flex-shrink-0">
+                ${agent.avatar_url ? `<img src="${escHtml(safeHref(agent.avatar_url))}" alt="${escHtml(agent.name)}" class="w-full h-full object-cover" />` : escHtml(String(agent.name || 'P').slice(0, 2).toUpperCase())}
+              </div>
+              <div class="min-w-0">
+                <div class="flex items-center gap-1.5 flex-wrap">
+                  <a href="/agent/${agent.id}" class="font-bold text-sm text-[#141517] hover:text-[#A8883A] truncate" style="text-decoration:none;">${escHtml(agent.name)}</a>
+                  ${Number(agent.is_verified) === 1 ? `<span class="text-[10px] font-bold uppercase px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800">Verified</span>` : ''}
+                </div>
+                <p class="text-xs text-gray-500 truncate">${escHtml(agent.agency_name || (agent.account_type === 'developer' ? 'Developer' : agent.account_type === 'owner' ? 'Property Owner' : 'Real Estate Agent'))}</p>
+              </div>
+            </div>
+            ${agent.specialization || agent.city ? `<p class="text-xs text-gray-600 mb-3">${escHtml([agent.specialization, agent.city, agent.country].filter(Boolean).join(' · '))}</p>` : ''}
+            <div class="grid grid-cols-2 gap-2 mb-2.5">
+              <a href="${waEnquiryHref}" target="_blank" rel="noopener" class="py-2 rounded-lg text-xs font-bold text-center text-white" style="background:#25d366;text-decoration:none;"><i class="fab fa-whatsapp mr-1"></i>WhatsApp</a>
+              <a href="tel:${escHtml(agentPhone)}" class="py-2 rounded-lg text-xs font-bold text-center border border-[#d1cdc3] text-[#141517]" style="text-decoration:none;"><i class="fas fa-phone-alt mr-1"></i>Call</a>
+            </div>
+            <a href="/agent/${agent.id}" class="block w-full text-center py-2 rounded-lg bg-[#F9F9F7] border border-[#e5e2da] text-xs font-semibold text-[#141517] hover:border-[#C9A84C]" style="text-decoration:none;">View Partner Profile &amp; Listings &rarr;</a>
+          </div>` : ''}
 
           <!-- Sidebar Ads -->
           ${sidebarAds.map(adBanner).join('')}
@@ -11172,6 +11335,7 @@ function adminLayout(title: string, content: string, activeSection: string = '')
     { href: '/admin/properties', icon: 'fa-building', label: 'Properties', key: 'properties', color: 'text-blue-400' },
     { href: '/admin/properties?category=short-let', icon: 'fa-bed', label: 'Shortlets', key: 'shortlets', color: 'text-violet-400' },
     { href: '/admin/properties/new', icon: 'fa-plus-circle', label: 'Add Property', key: 'add-property', color: 'text-emerald-400' },
+    { href: '/admin/marketplace', icon: 'fa-store', label: 'Marketplace & Approvals', key: 'marketplace', color: 'text-emerald-300' },
     { href: '/admin/submissions', icon: 'fa-paper-plane', label: 'Submissions', key: 'submissions', color: 'text-amber-400' },
     { href: '/admin/property-requests', icon: 'fa-home', label: 'Property Requests', key: 'property-requests', color: 'text-rose-400' },
     { href: '/admin/inquiries', icon: 'fa-envelope', label: 'Inquiries', key: 'inquiries', color: 'text-yellow-400' },
@@ -11388,7 +11552,7 @@ function adminDashboardPage(
   ).replace(/</g, '\\u003c')
 
   const quickImageFields = [
-    { key: 'hero_bg_image', label: 'Homepage Hero Background', icon: 'fa-panorama', color: 'amber', def: '/assets/images/hero_purecrest_hospitality_1795928124148.jpg' },
+    { key: 'hero_bg_image', label: 'Homepage Hero Background', icon: 'fa-panorama', color: 'amber', def: '/assets/images/purecrest_hero_architecture_1796207423964.jpg' },
     { key: 'technology_hero_image', label: 'Technology Page Hero Image', icon: 'fa-microchip', color: 'blue', def: '/assets/aistudio/3C945DE4-8BB6-448E-8828-635AEAEE8958_d7ecfef0.png' },
     { key: 'hospitality_hero_image', label: 'Hospitality Page Hero Image', icon: 'fa-concierge-bell', color: 'emerald', def: '/assets/images/hospitality_hero.jpg' },
     { key: 'service_img_solutions', label: 'Pure Crest Technology Card', icon: 'fa-laptop-code', color: 'purple', def: '/assets/aistudio/3C945DE4-8BB6-448E-8828-635AEAEE8958_d7ecfef0.png' },
@@ -11406,6 +11570,9 @@ function adminDashboardPage(
     <div class="flex flex-wrap items-center gap-2">
       <a href="/admin/properties/new" class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-semibold text-white" style="background:var(--navy);">
         <i class="fas fa-plus"></i>Add Property
+      </a>
+      <a href="/admin/marketplace" class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200 hover:bg-emerald-100">
+        <i class="fas fa-store"></i>Marketplace Approvals
       </a>
       <a href="/admin/properties?category=short-let" class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-semibold bg-violet-50 text-violet-700 border border-violet-200 hover:bg-violet-100">
         <i class="fas fa-bed"></i>Manage Shortlets
