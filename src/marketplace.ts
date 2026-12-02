@@ -499,6 +499,20 @@ export async function ensureMarketplaceSchema(db: D1Database): Promise<void> {
       }
     }
 
+    // Remove legacy demo agents if present so /agents only displays registered partners
+    await db
+      .prepare(
+        `UPDATE properties SET agent_id = NULL WHERE agent_id IN (SELECT id FROM agents WHERE LOWER(COALESCE(email,'')) IN ('amara@purecrest.ng','emeka@purecrest.ng','fatima@purecrest.ng') OR user_id IS NULL)`
+      )
+      .run()
+      .catch(() => {})
+    await db
+      .prepare(
+        `DELETE FROM agents WHERE LOWER(COALESCE(email,'')) IN ('amara@purecrest.ng','emeka@purecrest.ng','fatima@purecrest.ng') OR user_id IS NULL`
+      )
+      .run()
+      .catch(() => {})
+
     schemaInitialized = true
   } catch (e) {
     console.error('ensureMarketplaceSchema warning:', e)
@@ -1046,8 +1060,13 @@ function agentsDirectoryPage(
           .join('')}
       </div>` : `
       <div class="bg-white rounded-2xl border border-dashed border-gray-300 p-12 text-center">
+        ${searchQ || roleFilter ? `
         <p class="text-sm text-gray-600 mb-4">No agents or property partners matched your search.</p>
         <a href="/agents" class="btn-primary">Show All Partners</a>
+        ` : `
+        <p class="text-sm text-gray-600 mb-4">No registered agents, owners, or developers are listed yet.</p>
+        <a href="/portal/register" class="btn-primary">Register as Owner / Agent / Developer</a>
+        `}
       </div>`}
     </div>
   </section>
@@ -2310,14 +2329,14 @@ export function registerMarketplaceRoutes(app: Hono<any>, deps: MarketplaceDeps)
     const roleFilter = (c.req.query('role') || '').trim()
     const searchQ = (c.req.query('q') || '').trim()
 
-    let where = `WHERE status = 'active'`
+    let where = `WHERE a.status = 'active' AND a.user_id IS NOT NULL AND LOWER(COALESCE(a.email,'')) NOT IN ('amara@purecrest.ng','emeka@purecrest.ng','fatima@purecrest.ng')`
     const params: any[] = []
     if (roleFilter) {
-      where += ` AND account_type = ?`
+      where += ` AND a.account_type = ?`
       params.push(roleFilter)
     }
     if (searchQ) {
-      where += ` AND (name LIKE ? OR agency_name LIKE ? OR city LIKE ? OR country LIKE ? OR specialization LIKE ?)`
+      where += ` AND (a.name LIKE ? OR a.agency_name LIKE ? OR a.city LIKE ? OR a.country LIKE ? OR a.specialization LIKE ?)`
       params.push(`%${searchQ}%`, `%${searchQ}%`, `%${searchQ}%`, `%${searchQ}%`, `%${searchQ}%`)
     }
 

@@ -4529,6 +4529,32 @@ function homePage(featured: any[], recent: any[], settings: Record<string, strin
     })();
   </script>
 
+  <!-- HOSPITALITY MANAGEMENT, PURECREST PMS & BOOKING ENGINE -->
+  <section style="background:#ffffff; padding:56px 0; border-top:1px solid #ebe7df;">
+    <div class="max-w-7xl mx-auto px-6">
+      <div class="grid grid-cols-1 md:grid-cols-3 gap-6">
+        <div class="rounded-xl border border-[#e5e2da] p-6 bg-[#F9F9F7]">
+          <p class="text-[11px] font-bold uppercase tracking-widest text-[#A8883A] mb-2">Hospitality Management</p>
+          <h3 style="font-family:'DM Serif Display',serif; font-size:1.35rem; color:#141517; margin:0 0 8px;">Hotel &amp; Hospitality Operations</h3>
+          <p class="text-xs text-gray-600 leading-relaxed mb-4">Full operations, OTA optimization, guest communication, and revenue management for hotels and serviced residences.</p>
+          <a href="/hospitality" class="text-xs font-bold text-[#141517] hover:text-[#A8883A]" style="text-decoration:none;">Explore Management &rarr;</a>
+        </div>
+        <div class="rounded-xl border border-[#e5e2da] p-6 bg-[#F9F9F7]">
+          <p class="text-[11px] font-bold uppercase tracking-widest text-[#A8883A] mb-2">PureCrest PMS</p>
+          <h3 style="font-family:'DM Serif Display',serif; font-size:1.35rem; color:#141517; margin:0 0 8px;">Property Software</h3>
+          <p class="text-xs text-gray-600 leading-relaxed mb-4">Manage reservations, front desk check-ins, housekeeping, POS billing, and owner statements in one system.</p>
+          <a href="/pms-demo" class="text-xs font-bold text-[#141517] hover:text-[#A8883A]" style="text-decoration:none;">Request PMS Demo &rarr;</a>
+        </div>
+        <div class="rounded-xl border border-[#e5e2da] p-6 bg-[#F9F9F7]">
+          <p class="text-[11px] font-bold uppercase tracking-widest text-[#A8883A] mb-2">Direct Booking Engine</p>
+          <h3 style="font-family:'DM Serif Display',serif; font-size:1.35rem; color:#141517; margin:0 0 8px;">Get Your Booking Website</h3>
+          <p class="text-xs text-gray-600 leading-relaxed mb-4">Convert guests directly with a fast branded website, live room availability, and instant Book Now checkout.</p>
+          <a href="/booking-website" class="text-xs font-bold text-[#141517] hover:text-[#A8883A]" style="text-decoration:none;">See Booking Websites &rarr;</a>
+        </div>
+      </div>
+    </div>
+  </section>
+
   <!-- REAL ESTATE MARKETPLACE INTEGRATION SECTION -->
   <section id="real-estate-marketplace" style="background:var(--cream); padding:72px 0; border-top:1px solid #ebe7df;">
     <div class="max-w-7xl mx-auto px-6">
