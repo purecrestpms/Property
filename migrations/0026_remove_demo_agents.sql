@@ -4,7 +4,6 @@ SET agent_id = NULL
 WHERE agent_id IN (
   SELECT id FROM agents
   WHERE LOWER(COALESCE(email, '')) IN ('amara@purecrest.ng', 'emeka@purecrest.ng', 'fatima@purecrest.ng')
-     OR user_id IS NULL
 );
 
 UPDATE inquiries
@@ -12,14 +11,12 @@ SET assigned_agent_id = NULL
 WHERE assigned_agent_id IN (
   SELECT id FROM agents
   WHERE LOWER(COALESCE(email, '')) IN ('amara@purecrest.ng', 'emeka@purecrest.ng', 'fatima@purecrest.ng')
-     OR user_id IS NULL
 );
 
 DELETE FROM agents
-WHERE LOWER(COALESCE(email, '')) IN ('amara@purecrest.ng', 'emeka@purecrest.ng', 'fatima@purecrest.ng')
-   OR user_id IS NULL;
+WHERE LOWER(COALESCE(email, '')) IN ('amara@purecrest.ng', 'emeka@purecrest.ng', 'fatima@purecrest.ng');
 
--- Also clear any dangling agent_id references on seeded properties
+-- Clear any dangling agent_id references on seeded properties
 UPDATE properties
 SET agent_id = NULL
 WHERE agent_id IS NOT NULL

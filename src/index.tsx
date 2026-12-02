@@ -770,6 +770,7 @@ app.get('/admin/dashboard', async (c) => {
   let recentInquiries: any[] = []
   let settings: Record<string, string> = {}
   let shortletsWithRooms: any[] = []
+  let recentAgents: any[] = []
 
   try {
     const p = await db.prepare(`SELECT COUNT(*) as c FROM properties WHERE status='active'`).first() as any
@@ -794,6 +795,17 @@ app.get('/admin/dashboard', async (c) => {
   try {
     const inq = await db.prepare(`SELECT * FROM inquiries ORDER BY created_at DESC LIMIT 10`).all()
     recentInquiries = (inq.results || []) as any[]
+  } catch (_) {}
+
+  try {
+    const agRows = await db.prepare(
+      `SELECT a.*, u.verification_status, u.id_doc_url,
+              (SELECT COUNT(*) FROM properties p WHERE p.agent_id = a.id) as listings_total
+       FROM agents a
+       LEFT JOIN users u ON u.id = a.user_id
+       ORDER BY a.created_at DESC LIMIT 12`
+    ).all()
+    recentAgents = (agRows.results || []) as any[]
   } catch (_) {}
 
   try {
@@ -835,7 +847,7 @@ app.get('/admin/dashboard', async (c) => {
     }
   } catch (e) {}
 
-  return c.html(adminDashboardPage(stats, recentProperties, recentInquiries, settings, shortletsWithRooms))
+  return c.html(adminDashboardPage(stats, recentProperties, recentInquiries, settings, shortletsWithRooms, recentAgents))
 })
 
 app.get('/admin/properties', async (c) => {
@@ -11362,6 +11374,7 @@ function adminLayout(title: string, content: string, activeSection: string = '')
     { href: '/admin/properties?category=short-let', icon: 'fa-bed', label: 'Shortlets', key: 'shortlets', color: 'text-violet-400' },
     { href: '/admin/properties/new', icon: 'fa-plus-circle', label: 'Add Property', key: 'add-property', color: 'text-emerald-400' },
     { href: '/admin/marketplace', icon: 'fa-store', label: 'Marketplace & Approvals', key: 'marketplace', color: 'text-emerald-300' },
+    { href: '/admin/agents', icon: 'fa-user-tie', label: 'Agents & Partners', key: 'agents', color: 'text-teal-300' },
     { href: '/admin/submissions', icon: 'fa-paper-plane', label: 'Submissions', key: 'submissions', color: 'text-amber-400' },
     { href: '/admin/property-requests', icon: 'fa-home', label: 'Property Requests', key: 'property-requests', color: 'text-rose-400' },
     { href: '/admin/inquiries', icon: 'fa-envelope', label: 'Inquiries', key: 'inquiries', color: 'text-yellow-400' },
@@ -11551,7 +11564,8 @@ function adminDashboardPage(
   properties: any[],
   inquiries: any[],
   settings: Record<string, string> = {},
-  shortlets: any[] = []
+  shortlets: any[] = [],
+  recentAgents: any[] = []
 ): string {
   const shortletsJson = JSON.stringify(
     (shortlets || []).map((p: any) => ({
@@ -11599,6 +11613,9 @@ function adminDashboardPage(
       </a>
       <a href="/admin/marketplace" class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200 hover:bg-emerald-100">
         <i class="fas fa-store"></i>Marketplace Approvals
+      </a>
+      <a href="/admin/agents" class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-semibold bg-teal-50 text-teal-700 border border-teal-200 hover:bg-teal-100">
+        <i class="fas fa-user-tie"></i>Manage Agents
       </a>
       <a href="/admin/properties?category=short-let" class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-semibold bg-violet-50 text-violet-700 border border-violet-200 hover:bg-violet-100">
         <i class="fas fa-bed"></i>Manage Shortlets
@@ -11680,8 +11697,9 @@ function adminDashboardPage(
       <p class="text-2xl font-bold text-slate-900 tabular-nums">${s.value}</p>
     </a>`).join('')}
   </div>
-  <div class="grid grid-cols-2 md:grid-cols-5 gap-3 mb-6">
+  <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3 mb-6">
     ${[
+      { label: 'Active Agents', value: stats.agents, color: 'teal', icon: 'fa-user-tie', href: '/admin/agents' },
       { label: 'Bookings', value: stats.bookings, color: 'indigo', icon: 'fa-calendar-check', href: '/admin/bookings' },
       { label: 'Blog Posts', value: stats.blogs, color: 'cyan', icon: 'fa-newspaper', href: '/admin/blog' },
       { label: 'Pending Submissions', value: stats.submissions, color: 'amber', icon: 'fa-paper-plane', href: '/admin/submissions' },
@@ -11696,6 +11714,70 @@ function adminDashboardPage(
       <p class="text-2xl font-bold tabular-nums ${s.label === 'Pending Submissions' && s.value > 0 ? 'text-amber-600' : 'text-slate-900'}">${s.value}</p>
       ${s.label === 'Pending Submissions' && s.value > 0 ? '<p class="text-[11px] text-amber-600 font-semibold mt-0.5">Needs review</p>' : ''}
     </a>`).join('')}
+  </div>
+
+  <!-- REGISTERED AGENTS & PARTNERS MANAGEMENT PANEL -->
+  <div class="bg-white rounded-xl border border-slate-200/80 overflow-hidden mb-6">
+    <div class="px-5 py-4 border-b border-slate-100 flex flex-wrap items-center justify-between gap-3">
+      <div>
+        <h2 class="font-bold text-slate-800 text-sm flex items-center gap-2"><i class="fas fa-user-tie text-teal-600"></i> Registered Agents &amp; Partners (${recentAgents.length})</h2>
+        <p class="text-xs text-slate-500 mt-0.5">Toggle agents inactive to hide them from the public directory, verify identities, or delete accounts.</p>
+      </div>
+      <div class="flex items-center gap-2">
+        <a href="/admin/marketplace?tab=users" class="text-xs font-semibold px-3 py-1.5 rounded-lg bg-slate-100 text-slate-700 hover:bg-slate-200">ID Queue</a>
+        <a href="/admin/agents" class="text-xs font-semibold px-3 py-1.5 rounded-lg bg-teal-50 text-teal-700 border border-teal-200 hover:bg-teal-100">Manage All Agents &rarr;</a>
+      </div>
+    </div>
+    <div class="divide-y divide-slate-100">
+      ${
+        recentAgents.length > 0
+          ? recentAgents.map((ag: any) => {
+              const st = String(ag.status || 'active').toLowerCase()
+              const isActive = st === 'active'
+              const isInactive = st === 'inactive'
+              const roleLabel = ag.account_type === 'developer' ? 'Developer' : ag.account_type === 'owner' ? 'Owner' : 'Agent'
+              const statusBadge = isActive
+                ? `<span class="text-[11px] font-bold px-2 py-0.5 rounded bg-emerald-100 text-emerald-800">Active</span>`
+                : isInactive
+                  ? `<span class="text-[11px] font-bold px-2 py-0.5 rounded bg-amber-100 text-amber-800">Inactive</span>`
+                  : `<span class="text-[11px] font-bold px-2 py-0.5 rounded bg-red-100 text-red-800">Suspended</span>`
+              return `
+      <div class="px-5 py-3.5 flex flex-col md:flex-row md:items-center justify-between gap-3 hover:bg-slate-50/70">
+        <div class="flex items-center gap-3 min-w-0">
+          <div class="w-10 h-10 rounded-full bg-slate-900 text-white flex items-center justify-center text-xs font-bold flex-shrink-0 overflow-hidden">
+            ${ag.photo_url ? `<img src="${escHtml(ag.photo_url)}" alt="${escHtml(ag.name)}" class="w-full h-full object-cover" />` : escHtml((ag.name || 'A').charAt(0).toUpperCase())}
+          </div>
+          <div class="min-w-0">
+            <div class="flex items-center gap-2 flex-wrap">
+              <span class="text-sm font-bold text-slate-900">${escHtml(ag.name)}</span>
+              ${statusBadge}
+              <span class="text-[11px] font-semibold px-2 py-0.5 rounded bg-slate-100 text-slate-600">${escHtml(roleLabel)}</span>
+              ${ag.is_verified ? `<span class="text-[11px] font-bold px-2 py-0.5 rounded bg-emerald-50 text-emerald-700"><i class="fas fa-check-circle mr-1"></i>Verified</span>` : ''}
+            </div>
+            <p class="text-xs text-slate-500 mt-0.5 truncate">
+              ${ag.agency_name ? `${escHtml(ag.agency_name)} · ` : ''}${escHtml(ag.email || 'No email')} · ${escHtml([ag.city, ag.country].filter(Boolean).join(', ') || 'Location unset')} · ${Number(ag.listings_total || 0)} listing(s)
+            </p>
+          </div>
+        </div>
+        <div class="flex flex-wrap items-center gap-2 flex-shrink-0">
+          ${isActive ? `<a href="/agent/${ag.id}" target="_blank" class="px-2.5 py-1.5 rounded-lg border border-slate-200 text-xs font-semibold text-slate-700 hover:bg-slate-100">Profile</a>` : ''}
+          <form method="POST" action="/admin/agents/${ag.id}/status" class="inline">
+            <input type="hidden" name="return_to" value="/admin/dashboard" />
+            <input type="hidden" name="status" value="${isActive ? 'inactive' : 'active'}" />
+            <button type="submit" class="px-3 py-1.5 rounded-lg text-xs font-semibold cursor-pointer ${
+              isActive ? 'bg-amber-50 border border-amber-300 text-amber-800 hover:bg-amber-100' : 'bg-emerald-600 text-white hover:bg-emerald-700'
+            }">${isActive ? 'Make Inactive' : 'Activate'}</button>
+          </form>
+          <form method="POST" action="/admin/agents/${ag.id}/delete" class="inline" onsubmit="return confirm('Permanently delete agent ${escHtml(ag.name).replace(/'/g, '')}?')">
+            <input type="hidden" name="return_to" value="/admin/dashboard" />
+            <button type="submit" class="px-2.5 py-1.5 rounded-lg bg-red-50 border border-red-200 text-xs font-semibold text-red-700 hover:bg-red-100 cursor-pointer"><i class="fas fa-trash-alt mr-1"></i>Delete</button>
+          </form>
+        </div>
+      </div>`
+            }).join('')
+          : `<div class="px-5 py-8 text-center text-xs text-slate-500">No registered agents or partners yet. Partners who sign up via <a href="/portal/register" target="_blank" class="font-semibold text-teal-700 hover:underline">/portal/register</a> will appear here.</div>`
+      }
+    </div>
   </div>
 
   <!-- SHORTLETS & SUITES DIRECT IMAGE MANAGER -->

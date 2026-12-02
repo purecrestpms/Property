@@ -523,6 +523,7 @@ async function syncUserToAgentProfile(db: D1Database, userId: number): Promise<n
   const user = (await db.prepare(`SELECT * FROM users WHERE id = ?`).bind(userId).first()) as any
   if (!user) return null
   let agentId = user.agent_id ? Number(user.agent_id) : 0
+  const syncedStatus = user.status === 'suspended' ? 'suspended' : user.status === 'inactive' ? 'inactive' : 'active'
   if (agentId) {
     await db
       .prepare(
@@ -540,7 +541,7 @@ async function syncUserToAgentProfile(db: D1Database, userId: number): Promise<n
         Number(user.years_experience || 0),
         user.specialization || 'Residential',
         Number(user.is_verified || 0),
-        user.status === 'suspended' ? 'suspended' : 'active',
+        syncedStatus,
         user.account_type || 'owner',
         user.city || '',
         user.country || 'Nigeria',
@@ -570,7 +571,7 @@ async function syncUserToAgentProfile(db: D1Database, userId: number): Promise<n
         Number(user.years_experience || 0),
         user.specialization || 'Residential',
         Number(user.is_verified || 0),
-        user.status === 'suspended' ? 'suspended' : 'active',
+        syncedStatus,
         user.account_type || 'owner',
         user.city || '',
         user.country || 'Nigeria',
@@ -595,7 +596,7 @@ async function syncUserToAgentProfile(db: D1Database, userId: number): Promise<n
         user.license_number || '',
         Number(user.years_experience || 0),
         user.specialization || 'Residential',
-        'active',
+        syncedStatus,
         Number(user.is_verified || 0),
         user.account_type || 'owner',
         user.city || '',
@@ -1401,6 +1402,14 @@ function portalDashboardPage(
       </div>`
       : ''
   }
+  ${
+    user.status === 'inactive'
+      ? `<div class="mb-5 rounded-xl border border-amber-200 bg-amber-50/70 text-amber-900 p-4 text-xs">
+          <p class="font-bold m-0 mb-0.5"><i class="fas fa-pause-circle mr-1.5 text-amber-700"></i>Public Agent Profile Set to Inactive</p>
+          <p class="m-0 opacity-85">An administrator has marked your public profile inactive. You can still manage listings here, while your public agent directory card is hidden.</p>
+        </div>`
+      : ''
+  }
 
   <!-- KPI ROW -->
   <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3 mb-6">
@@ -2117,7 +2126,7 @@ function adminMarketplacePage(
                 ? `<span class="text-[11px] font-bold px-2 py-0.5 rounded bg-red-100 text-red-700">ID Rejected</span>`
                 : `<span class="text-[11px] px-2 py-0.5 rounded bg-slate-100 text-slate-600">No ID Submitted</span>`
             }
-            ${u.status === 'suspended' ? `<span class="text-[11px] font-bold px-2 py-0.5 rounded bg-red-100 text-red-700">Suspended</span>` : ''}
+            ${u.status === 'suspended' ? `<span class="text-[11px] font-bold px-2 py-0.5 rounded bg-red-100 text-red-700">Suspended</span>` : u.status === 'inactive' ? `<span class="text-[11px] font-bold px-2 py-0.5 rounded bg-amber-100 text-amber-800">Inactive</span>` : `<span class="text-[11px] font-bold px-2 py-0.5 rounded bg-emerald-50 text-emerald-700">Active</span>`}
           </div>
           <p class="text-xs text-slate-500 mt-0.5">${escHtml(u.email)} · ${escHtml(u.phone || '')} · ${escHtml(u.company_name || 'Independent')} · ${escHtml(u.country || 'Nigeria')} · Plan: <strong>${escHtml(u.plan_slug || 'free-listing')}</strong></p>
           ${
@@ -2141,16 +2150,25 @@ function adminMarketplacePage(
               : ''
           }
           <form method="POST" action="/admin/marketplace/users/${u.id}/status" class="inline">
+            <input type="hidden" name="status" value="${u.status === 'active' || !u.status ? 'inactive' : 'active'}" />
+            <button type="submit" class="px-3 py-1.5 rounded-lg border text-xs font-semibold cursor-pointer ${
+              u.status === 'active' || !u.status ? 'border-amber-300 text-amber-800 hover:bg-amber-50' : 'border-emerald-300 text-emerald-700 hover:bg-emerald-50'
+            }">${u.status === 'active' || !u.status ? 'Make Inactive' : 'Activate'}</button>
+          </form>
+          <form method="POST" action="/admin/marketplace/users/${u.id}/status" class="inline">
             <input type="hidden" name="status" value="${u.status === 'suspended' ? 'active' : 'suspended'}" />
             <button type="submit" class="px-3 py-1.5 rounded-lg border text-xs font-semibold cursor-pointer ${
               u.status === 'suspended' ? 'border-emerald-300 text-emerald-700' : 'border-red-200 text-red-700'
-            }">${u.status === 'suspended' ? 'Activate' : 'Suspend'}</button>
+            }">${u.status === 'suspended' ? 'Unsuspend' : 'Suspend'}</button>
           </form>
           <form method="POST" action="/admin/marketplace/users/${u.id}/plan" class="inline-flex items-center gap-1">
             <select name="plan_slug" class="px-2 py-1.5 rounded-lg border border-slate-200 text-xs bg-white">
               ${plans.map((pl) => `<option value="${escHtml(pl.slug)}" ${u.plan_slug === pl.slug ? 'selected' : ''}>${escHtml(pl.name)}</option>`).join('')}
             </select>
             <button type="submit" class="px-2.5 py-1.5 rounded-lg bg-[#0B1F3A] text-white text-xs font-semibold cursor-pointer">Assign</button>
+          </form>
+          <form method="POST" action="/admin/marketplace/users/${u.id}/delete" onsubmit="return confirm('Delete this partner account and remove them from the agents directory?');" class="inline">
+            <button type="submit" class="px-3 py-1.5 rounded-lg bg-red-50 text-red-700 border border-red-200 hover:bg-red-100 text-xs font-semibold cursor-pointer">Delete</button>
           </form>
         </div>
       </div>`
@@ -2317,6 +2335,170 @@ function adminMarketplacePage(
   return deps.adminLayout('Marketplace Moderation & Plans', content, 'marketplace')
 }
 
+function adminAgentsPage(
+  deps: MarketplaceDeps,
+  data: {
+    agents: any[]
+    statusFilter: string
+    searchQ: string
+    counts: { total: number; active: number; inactive: number; suspended: number }
+  }
+): string {
+  const { agents, statusFilter, searchQ, counts } = data
+
+  const content = `
+  <div class="space-y-5">
+    <div class="bg-white rounded-xl border border-slate-200 p-5 flex flex-wrap items-center justify-between gap-4">
+      <div>
+        <p class="text-[11px] font-bold uppercase tracking-wider text-amber-600">PureCrest Partner Network</p>
+        <h2 class="text-lg font-bold text-slate-900 mt-0.5">Registered Agents, Owners &amp; Developers</h2>
+        <p class="text-xs text-slate-500 mt-0.5">Verify identities, toggle agents between Active and Inactive (hides from public directory), or permanently delete accounts.</p>
+      </div>
+      <div class="flex flex-wrap items-center gap-2">
+        <a href="/admin/dashboard" class="px-3.5 py-2 rounded-lg border border-slate-200 text-xs font-semibold text-slate-700 hover:bg-slate-50">
+          <i class="fas fa-arrow-left mr-1"></i>Back to Dashboard
+        </a>
+        <a href="/admin/marketplace?tab=users" class="px-3.5 py-2 rounded-lg bg-emerald-50 text-emerald-700 border border-emerald-200 text-xs font-semibold hover:bg-emerald-100">
+          <i class="fas fa-id-card mr-1"></i>Partner ID Queue
+        </a>
+      </div>
+    </div>
+
+    <div class="grid grid-cols-2 md:grid-cols-4 gap-3">
+      <a href="/admin/agents?status=all" class="bg-white rounded-xl p-4 border ${statusFilter === 'all' ? 'border-slate-900 ring-1 ring-slate-900' : 'border-slate-200'} hover:border-slate-400 transition-colors">
+        <p class="text-xs text-slate-500 font-medium">Total Agents</p>
+        <p class="text-2xl font-bold text-slate-900 mt-1 tabular-nums">${counts.total}</p>
+      </a>
+      <a href="/admin/agents?status=active" class="bg-white rounded-xl p-4 border ${statusFilter === 'active' ? 'border-emerald-600 ring-1 ring-emerald-600' : 'border-slate-200'} hover:border-emerald-400 transition-colors">
+        <p class="text-xs text-emerald-700 font-medium">Active Agents</p>
+        <p class="text-2xl font-bold text-emerald-700 mt-1 tabular-nums">${counts.active}</p>
+      </a>
+      <a href="/admin/agents?status=inactive" class="bg-white rounded-xl p-4 border ${statusFilter === 'inactive' ? 'border-amber-600 ring-1 ring-amber-600' : 'border-slate-200'} hover:border-amber-400 transition-colors">
+        <p class="text-xs text-amber-700 font-medium">Inactive (Hidden)</p>
+        <p class="text-2xl font-bold text-amber-700 mt-1 tabular-nums">${counts.inactive}</p>
+      </a>
+      <a href="/admin/agents?status=suspended" class="bg-white rounded-xl p-4 border ${statusFilter === 'suspended' ? 'border-red-600 ring-1 ring-red-600' : 'border-slate-200'} hover:border-red-400 transition-colors">
+        <p class="text-xs text-red-700 font-medium">Suspended</p>
+        <p class="text-2xl font-bold text-red-700 mt-1 tabular-nums">${counts.suspended}</p>
+      </a>
+    </div>
+
+    <div class="bg-white rounded-xl border border-slate-200 p-4 flex flex-wrap items-center justify-between gap-3">
+      <div class="flex flex-wrap items-center gap-2">
+        ${[
+          { key: 'all', label: `All (${counts.total})` },
+          { key: 'active', label: `Active (${counts.active})` },
+          { key: 'inactive', label: `Inactive (${counts.inactive})` },
+          { key: 'suspended', label: `Suspended (${counts.suspended})` },
+        ]
+          .map(
+            (tab) =>
+              `<a href="/admin/agents?status=${tab.key}${searchQ ? `&q=${encodeURIComponent(searchQ)}` : ''}" class="px-3 py-1.5 rounded-lg text-xs font-semibold ${
+                statusFilter === tab.key ? 'bg-slate-900 text-white' : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+              }">${tab.label}</a>`
+          )
+          .join('')}
+      </div>
+      <form method="GET" action="/admin/agents" class="flex items-center gap-2">
+        <input type="hidden" name="status" value="${escHtml(statusFilter)}" />
+        <label for="agentSearchInput" class="text-xs font-semibold text-slate-600">Search:</label>
+        <input id="agentSearchInput" type="text" name="q" value="${escHtml(searchQ)}" class="px-3 py-1.5 border border-slate-200 rounded-lg text-xs bg-slate-50 focus:bg-white focus:outline-none focus:border-amber-500 w-52" />
+        <button type="submit" class="px-3 py-1.5 rounded-lg bg-slate-900 text-white text-xs font-semibold cursor-pointer">Filter</button>
+        ${searchQ ? `<a href="/admin/agents?status=${encodeURIComponent(statusFilter)}" class="text-xs font-semibold text-slate-500 hover:text-slate-800">Reset</a>` : ''}
+      </form>
+    </div>
+
+    <div class="bg-white rounded-xl border border-slate-200 overflow-hidden">
+      <div class="px-5 py-3.5 border-b border-slate-100 flex items-center justify-between">
+        <span class="font-bold text-sm text-slate-800">Agents &amp; Partners (${agents.length})</span>
+      </div>
+      <div class="divide-y divide-slate-100">
+        ${
+          agents.length > 0
+            ? agents
+                .map((ag) => {
+                  const st = String(ag.status || 'active').toLowerCase()
+                  const isActive = st === 'active'
+                  const isInactive = st === 'inactive'
+                  const isSuspended = st === 'suspended'
+                  const roleLabel = ag.account_type === 'developer' ? 'Developer' : ag.account_type === 'owner' ? 'Property Owner' : 'Real Estate Agent'
+                  const statusBadge = isActive
+                    ? `<span class="text-[11px] font-bold px-2 py-0.5 rounded bg-emerald-100 text-emerald-800">Active</span>`
+                    : isInactive
+                      ? `<span class="text-[11px] font-bold px-2 py-0.5 rounded bg-amber-100 text-amber-800">Inactive</span>`
+                      : `<span class="text-[11px] font-bold px-2 py-0.5 rounded bg-red-100 text-red-800">Suspended</span>`
+                  const returnPath = `/admin/agents?status=${encodeURIComponent(statusFilter)}${searchQ ? `&q=${encodeURIComponent(searchQ)}` : ''}`
+                  return `
+        <div class="p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-4 hover:bg-slate-50/70">
+          <div class="flex items-start gap-3 min-w-0">
+            <div class="w-11 h-11 rounded-full bg-slate-900 text-white flex items-center justify-center font-bold text-sm flex-shrink-0 overflow-hidden">
+              ${
+                ag.photo_url
+                  ? `<img src="${escHtml(ag.photo_url)}" alt="${escHtml(ag.name)}" class="w-full h-full object-cover" />`
+                  : escHtml((ag.name || 'A').charAt(0).toUpperCase())
+              }
+            </div>
+            <div class="min-w-0">
+              <div class="flex items-center gap-2 flex-wrap mb-1">
+                <span class="font-bold text-sm text-slate-900">${escHtml(ag.name)}</span>
+                ${statusBadge}
+                <span class="text-[11px] font-semibold px-2 py-0.5 rounded bg-slate-100 text-slate-700">${escHtml(roleLabel)}</span>
+                ${ag.is_verified ? `<span class="text-[11px] font-bold px-2 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-200"><i class="fas fa-check-circle mr-1"></i>Verified</span>` : ''}
+                ${ag.verification_status === 'pending' ? `<span class="text-[11px] font-bold px-2 py-0.5 rounded bg-blue-50 text-blue-700 border border-blue-200">ID Pending Review</span>` : ''}
+              </div>
+              <p class="text-xs text-slate-500">
+                ${ag.agency_name ? `${escHtml(ag.agency_name)} · ` : ''}${escHtml(ag.email || 'No email')} · ${escHtml(ag.phone || 'No phone')} · ${escHtml([ag.city, ag.country].filter(Boolean).join(', ') || 'Location unset')} · ${Number(ag.listings_total || 0)} listing(s)
+              </p>
+              ${
+                ag.id_doc_url && ag.user_id
+                  ? `<p class="text-[11px] mt-1"><a href="/portal/id-doc/${ag.user_id}" target="_blank" class="font-semibold text-blue-600 hover:underline"><i class="fas fa-id-card mr-1"></i>Inspect ID Document</a></p>`
+                  : ''
+              }
+            </div>
+          </div>
+          <div class="flex flex-wrap items-center gap-2 flex-shrink-0">
+            ${
+              isActive
+                ? `<a href="/agent/${ag.id}" target="_blank" class="px-3 py-1.5 rounded-lg border border-slate-200 text-xs font-semibold text-slate-700 hover:bg-slate-100">Public Profile</a>`
+                : ''
+            }
+            <form method="POST" action="/admin/agents/${ag.id}/verify" class="inline">
+              <input type="hidden" name="return_to" value="${escHtml(returnPath)}" />
+              <button type="submit" class="px-3 py-1.5 rounded-lg border border-emerald-200 text-xs font-semibold text-emerald-700 hover:bg-emerald-50 cursor-pointer">${ag.is_verified ? 'Unverify' : 'Verify'}</button>
+            </form>
+            <form method="POST" action="/admin/agents/${ag.id}/status" class="inline">
+              <input type="hidden" name="return_to" value="${escHtml(returnPath)}" />
+              <input type="hidden" name="status" value="${isActive ? 'inactive' : 'active'}" />
+              <button type="submit" class="px-3 py-1.5 rounded-lg text-xs font-semibold cursor-pointer ${
+                isActive ? 'bg-amber-50 border border-amber-300 text-amber-800 hover:bg-amber-100' : 'bg-emerald-600 text-white hover:bg-emerald-700'
+              }">${isActive ? 'Make Inactive' : 'Activate'}</button>
+            </form>
+            ${
+              !isSuspended
+                ? `<form method="POST" action="/admin/agents/${ag.id}/status" class="inline">
+                    <input type="hidden" name="return_to" value="${escHtml(returnPath)}" />
+                    <input type="hidden" name="status" value="suspended" />
+                    <button type="submit" class="px-3 py-1.5 rounded-lg border border-slate-200 text-xs font-semibold text-slate-600 hover:bg-slate-100 cursor-pointer">Suspend</button>
+                  </form>`
+                : ''
+            }
+            <form method="POST" action="/admin/agents/${ag.id}/delete" class="inline" onsubmit="return confirm('Permanently delete agent ${escHtml(ag.name).replace(/'/g, '')} and linked partner account? Listings will remain intact without an agent link.')">
+              <input type="hidden" name="return_to" value="${escHtml(returnPath)}" />
+              <button type="submit" class="px-3 py-1.5 rounded-lg bg-red-50 border border-red-200 text-xs font-semibold text-red-700 hover:bg-red-100 cursor-pointer"><i class="fas fa-trash-alt mr-1"></i>Delete</button>
+            </form>
+          </div>
+        </div>`
+                })
+                .join('')
+            : `<div class="p-10 text-center text-sm text-slate-500">No agents matched this filter.</div>`
+        }
+      </div>
+    </div>
+  </div>`
+
+  return deps.adminLayout('Agents & Partners', content, 'agents')
+}
+
 // ============================================================
 // ROUTE REGISTRATION
 // ============================================================
@@ -2363,7 +2545,7 @@ export function registerMarketplaceRoutes(app: Hono<any>, deps: MarketplaceDeps)
     const settings = await deps.getSiteSettings(db)
     const id = c.req.param('id')
     try {
-      const agent = (await db.prepare(`SELECT * FROM agents WHERE id = ? AND status != 'suspended'`).bind(id).first()) as any
+      const agent = (await db.prepare(`SELECT * FROM agents WHERE id = ? AND status = 'active'`).bind(id).first()) as any
       if (!agent) return c.html(deps.notFoundPage(settings), 404)
       const listingsRes = await db
         .prepare(
@@ -3121,10 +3303,157 @@ export function registerMarketplaceRoutes(app: Hono<any>, deps: MarketplaceDeps)
     await ensureMarketplaceSchema(db)
     const id = parseInt(c.req.param('id') || '0', 10)
     const body = await c.req.parseBody()
-    const st = deps.firstStr(body.status).trim() === 'suspended' ? 'suspended' : 'active'
-    await db.prepare(`UPDATE users SET status = ? WHERE id = ?`).bind(st, id).run()
+    const rawSt = deps.firstStr(body.status).trim()
+    const st = rawSt === 'suspended' ? 'suspended' : rawSt === 'inactive' ? 'inactive' : 'active'
+    await db.prepare(`UPDATE users SET status = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?`).bind(st, id).run()
     await syncUserToAgentProfile(db, id)
     return c.redirect('/admin/marketplace?tab=users')
+  })
+
+  app.post('/admin/marketplace/users/:id/delete', async (c) => {
+    if (!deps.hasAdminCookie(c)) return c.redirect('/admin/login')
+    const db = c.env.DB
+    await ensureMarketplaceSchema(db)
+    const id = parseInt(c.req.param('id') || '0', 10)
+    const u = (await db.prepare(`SELECT id, agent_id FROM users WHERE id = ?`).bind(id).first()) as any
+    if (u) {
+      await db.prepare(`UPDATE properties SET owner_user_id = NULL WHERE owner_user_id = ?`).bind(id).run().catch(() => {})
+      if (u.agent_id) {
+        await db.prepare(`UPDATE properties SET agent_id = NULL WHERE agent_id = ?`).bind(u.agent_id).run().catch(() => {})
+        await db.prepare(`UPDATE inquiries SET assigned_agent_id = NULL WHERE assigned_agent_id = ?`).bind(u.agent_id).run().catch(() => {})
+        await db.prepare(`DELETE FROM agents WHERE id = ?`).bind(u.agent_id).run().catch(() => {})
+      }
+      await db.prepare(`DELETE FROM agents WHERE user_id = ?`).bind(id).run().catch(() => {})
+      await db.prepare(`DELETE FROM user_subscriptions WHERE user_id = ?`).bind(id).run().catch(() => {})
+      await db.prepare(`DELETE FROM users WHERE id = ?`).bind(id).run().catch(() => {})
+    }
+    return c.redirect('/admin/marketplace?tab=users')
+  })
+
+  // ============================================================
+  // ADMIN AGENTS MANAGEMENT ROUTES (/admin/agents)
+  // ============================================================
+  app.get('/admin/agents', async (c) => {
+    if (!deps.hasAdminCookie(c)) return c.redirect('/admin/login')
+    const db = c.env.DB
+    await ensureMarketplaceSchema(db)
+    const statusFilter = (c.req.query('status') || 'all').trim()
+    const searchQ = (c.req.query('q') || '').trim()
+
+    let where = `WHERE 1=1`
+    const params: any[] = []
+    if (['active', 'inactive', 'suspended'].includes(statusFilter)) {
+      where += ` AND COALESCE(a.status, 'active') = ?`
+      params.push(statusFilter)
+    }
+    if (searchQ) {
+      where += ` AND (a.name LIKE ? OR a.email LIKE ? OR a.agency_name LIKE ? OR a.city LIKE ? OR a.country LIKE ?)`
+      params.push(`%${searchQ}%`, `%${searchQ}%`, `%${searchQ}%`, `%${searchQ}%`, `%${searchQ}%`)
+    }
+
+    let agents: any[] = []
+    const counts = { total: 0, active: 0, inactive: 0, suspended: 0 }
+    try {
+      const listRes = await db
+        .prepare(
+          `SELECT a.*, u.verification_status, u.id_doc_url, u.plan_slug,
+                  (SELECT COUNT(*) FROM properties p WHERE p.agent_id = a.id) as listings_total
+           FROM agents a
+           LEFT JOIN users u ON u.id = a.user_id
+           ${where}
+           ORDER BY a.created_at DESC LIMIT 200`
+        )
+        .bind(...params)
+        .all()
+      agents = (listRes.results || []) as any[]
+
+      const summary = (await db
+        .prepare(
+          `SELECT COUNT(*) as total,
+                  SUM(CASE WHEN COALESCE(status, 'active') = 'active' THEN 1 ELSE 0 END) as active_cnt,
+                  SUM(CASE WHEN status = 'inactive' THEN 1 ELSE 0 END) as inactive_cnt,
+                  SUM(CASE WHEN status = 'suspended' THEN 1 ELSE 0 END) as suspended_cnt
+           FROM agents`
+        )
+        .first()) as any
+      if (summary) {
+        counts.total = Number(summary.total || 0)
+        counts.active = Number(summary.active_cnt || 0)
+        counts.inactive = Number(summary.inactive_cnt || 0)
+        counts.suspended = Number(summary.suspended_cnt || 0)
+      }
+    } catch {}
+
+    return c.html(adminAgentsPage(deps, { agents, statusFilter, searchQ, counts }))
+  })
+
+  app.post('/admin/agents/:id/status', async (c) => {
+    if (!deps.hasAdminCookie(c)) return c.redirect('/admin/login')
+    const db = c.env.DB
+    await ensureMarketplaceSchema(db)
+    const id = parseInt(c.req.param('id') || '0', 10)
+    const body = await c.req.parseBody()
+    const rawSt = deps.firstStr(body.status).trim()
+    const st = rawSt === 'inactive' ? 'inactive' : rawSt === 'suspended' ? 'suspended' : 'active'
+    const ret = deps.firstStr(body.return_to).trim()
+    const redirectTarget = ret.startsWith('/admin/') && !ret.startsWith('//') ? ret : '/admin/agents'
+
+    const agent = (await db.prepare(`SELECT id, user_id FROM agents WHERE id = ?`).bind(id).first()) as any
+    if (agent) {
+      await db.prepare(`UPDATE agents SET status = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?`).bind(st, id).run()
+      if (agent.user_id) {
+        await db.prepare(`UPDATE users SET status = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?`).bind(st, agent.user_id).run().catch(() => {})
+      }
+    }
+    return c.redirect(redirectTarget)
+  })
+
+  app.post('/admin/agents/:id/verify', async (c) => {
+    if (!deps.hasAdminCookie(c)) return c.redirect('/admin/login')
+    const db = c.env.DB
+    await ensureMarketplaceSchema(db)
+    const id = parseInt(c.req.param('id') || '0', 10)
+    const body = await c.req.parseBody().catch(() => ({} as any))
+    const ret = deps.firstStr(body?.return_to).trim()
+    const redirectTarget = ret.startsWith('/admin/') && !ret.startsWith('//') ? ret : '/admin/agents'
+
+    const agent = (await db.prepare(`SELECT id, user_id, is_verified FROM agents WHERE id = ?`).bind(id).first()) as any
+    if (agent) {
+      const nextVal = agent.is_verified ? 0 : 1
+      const nextVStatus = nextVal ? 'verified' : 'unverified'
+      await db.prepare(`UPDATE agents SET is_verified = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?`).bind(nextVal, id).run()
+      if (agent.user_id) {
+        await db
+          .prepare(`UPDATE users SET is_verified = ?, verification_status = ?, verification_note = '', updated_at = CURRENT_TIMESTAMP WHERE id = ?`)
+          .bind(nextVal, nextVStatus, agent.user_id)
+          .run()
+          .catch(() => {})
+      }
+    }
+    return c.redirect(redirectTarget)
+  })
+
+  app.post('/admin/agents/:id/delete', async (c) => {
+    if (!deps.hasAdminCookie(c)) return c.redirect('/admin/login')
+    const db = c.env.DB
+    await ensureMarketplaceSchema(db)
+    const id = parseInt(c.req.param('id') || '0', 10)
+    const body = await c.req.parseBody().catch(() => ({} as any))
+    const ret = deps.firstStr(body?.return_to).trim()
+    const redirectTarget = ret.startsWith('/admin/') && !ret.startsWith('//') ? ret : '/admin/agents'
+
+    const agent = (await db.prepare(`SELECT id, user_id FROM agents WHERE id = ?`).bind(id).first()) as any
+    if (agent) {
+      await db.prepare(`UPDATE properties SET agent_id = NULL WHERE agent_id = ?`).bind(id).run().catch(() => {})
+      await db.prepare(`UPDATE inquiries SET assigned_agent_id = NULL WHERE assigned_agent_id = ?`).bind(id).run().catch(() => {})
+      if (agent.user_id) {
+        await db.prepare(`UPDATE properties SET owner_user_id = NULL WHERE owner_user_id = ?`).bind(agent.user_id).run().catch(() => {})
+        await db.prepare(`DELETE FROM user_subscriptions WHERE user_id = ?`).bind(agent.user_id).run().catch(() => {})
+        await db.prepare(`DELETE FROM users WHERE id = ?`).bind(agent.user_id).run().catch(() => {})
+      }
+      await db.prepare(`DELETE FROM agents WHERE id = ?`).bind(id).run().catch(() => {})
+    }
+    return c.redirect(redirectTarget)
   })
 
   app.post('/admin/marketplace/users/:id/plan', async (c) => {
